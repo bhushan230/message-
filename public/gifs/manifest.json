@@ -1,0 +1,628 @@
+{
+ "hi": {
+  "id": "hi",
+  "file": "/gifs/hi.webp",
+  "title": "Hey there",
+  "categories": [
+   "hello",
+   "cute"
+  ],
+  "tags": "hi hello hey wave",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "frog-wave": {
+  "id": "frog-wave",
+  "file": "/gifs/frog-wave.webp",
+  "title": "Friendly wave",
+  "categories": [
+   "hello",
+   "cute"
+  ],
+  "tags": "wave hello hi frog",
+  "width": 200,
+  "height": 148,
+  "credit": "GIPHY"
+ },
+ "hello-wave": {
+  "id": "hello-wave",
+  "file": "/gifs/hello-wave.webp",
+  "title": "Well hello",
+  "categories": [
+   "hello"
+  ],
+  "tags": "hello wave hi",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "good-morning": {
+  "id": "good-morning",
+  "file": "/gifs/good-morning.webp",
+  "title": "Good morning",
+  "categories": [
+   "hello"
+  ],
+  "tags": "morning coffee rise shine",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "night-night": {
+  "id": "night-night",
+  "file": "/gifs/night-night.webp",
+  "title": "Night night",
+  "categories": [
+   "hello",
+   "love"
+  ],
+  "tags": "night sleep goodnight sweet dreams",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "bye-bye": {
+  "id": "bye-bye",
+  "file": "/gifs/bye-bye.webp",
+  "title": "Byeee",
+  "categories": [
+   "hello"
+  ],
+  "tags": "bye goodbye see ya later",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "balloons": {
+  "id": "balloons",
+  "file": "/gifs/balloons.webp",
+  "title": "Celebrate",
+  "categories": [
+   "hype",
+   "hello"
+  ],
+  "tags": "celebrate party balloons yay congrats",
+  "width": 200,
+  "height": 199,
+  "credit": "GIPHY"
+ },
+ "cheers": {
+  "id": "cheers",
+  "file": "/gifs/cheers.webp",
+  "title": "Cheers to good times",
+  "categories": [
+   "hype"
+  ],
+  "tags": "cheers toast drink celebrate",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "congrats": {
+  "id": "congrats",
+  "file": "/gifs/congrats.webp",
+  "title": "Congratulations!",
+  "categories": [
+   "hype"
+  ],
+  "tags": "congrats congratulations proud yay",
+  "width": 200,
+  "height": 166,
+  "credit": "GIPHY"
+ },
+ "bear-hug": {
+  "id": "bear-hug",
+  "file": "/gifs/bear-hug.webp",
+  "title": "Bear hug",
+  "categories": [
+   "love"
+  ],
+  "tags": "hug hugs love bear",
+  "width": 200,
+  "height": 180,
+  "credit": "GIPHY"
+ },
+ "dance": {
+  "id": "dance",
+  "file": "/gifs/dance.webp",
+  "title": "Happy dance",
+  "categories": [
+   "hype"
+  ],
+  "tags": "dance party happy groove",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "heart": {
+  "id": "heart",
+  "file": "/gifs/heart.webp",
+  "title": "All heart",
+  "categories": [
+   "love"
+  ],
+  "tags": "love heart red",
+  "width": 200,
+  "height": 128,
+  "credit": "GIPHY"
+ },
+ "love-you": {
+  "id": "love-you",
+  "file": "/gifs/love-you.webp",
+  "title": "I love you",
+  "categories": [
+   "love"
+  ],
+  "tags": "love you heart",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "doodle-hearts": {
+  "id": "doodle-hearts",
+  "file": "/gifs/doodle-hearts.webp",
+  "title": "Two hearts",
+  "categories": [
+   "love"
+  ],
+  "tags": "love hearts cute doodle",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "virtual-hug": {
+  "id": "virtual-hug",
+  "file": "/gifs/virtual-hug.webp",
+  "title": "Sending a virtual hug",
+  "categories": [
+   "love"
+  ],
+  "tags": "hug virtual sending love",
+  "width": 200,
+  "height": 208,
+  "credit": "GIPHY"
+ },
+ "miss-you": {
+  "id": "miss-you",
+  "file": "/gifs/miss-you.webp",
+  "title": "I miss you",
+  "categories": [
+   "love"
+  ],
+  "tags": "miss you dog sad",
+  "width": 200,
+  "height": 174,
+  "credit": "GIPHY"
+ },
+ "miss-u": {
+  "id": "miss-u",
+  "file": "/gifs/miss-u.webp",
+  "title": "Miss u",
+  "categories": [
+   "love"
+  ],
+  "tags": "miss you cat sad",
+  "width": 200,
+  "height": 150,
+  "credit": "GIPHY"
+ },
+ "kiss": {
+  "id": "kiss",
+  "file": "/gifs/kiss.webp",
+  "title": "Kiss",
+  "categories": [
+   "love",
+   "cute"
+  ],
+  "tags": "kiss cat love",
+  "width": 200,
+  "height": 112,
+  "credit": "GIPHY"
+ },
+ "heart-hands": {
+  "id": "heart-hands",
+  "file": "/gifs/heart-hands.webp",
+  "title": "Heart hands",
+  "categories": [
+   "love"
+  ],
+  "tags": "heart hands love",
+  "width": 200,
+  "height": 112,
+  "credit": "GIPHY"
+ },
+ "wink": {
+  "id": "wink",
+  "file": "/gifs/wink.webp",
+  "title": "Wink",
+  "categories": [
+   "cute"
+  ],
+  "tags": "wink smiley cute",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "lol": {
+  "id": "lol",
+  "file": "/gifs/lol.webp",
+  "title": "LOL",
+  "categories": [
+   "haha"
+  ],
+  "tags": "lol laugh funny haha",
+  "width": 200,
+  "height": 150,
+  "credit": "GIPHY"
+ },
+ "laugh": {
+  "id": "laugh",
+  "file": "/gifs/laugh.webp",
+  "title": "Cracking up",
+  "categories": [
+   "haha"
+  ],
+  "tags": "laugh funny lol haha",
+  "width": 200,
+  "height": 206,
+  "credit": "GIPHY"
+ },
+ "jordan-laugh": {
+  "id": "jordan-laugh",
+  "file": "/gifs/jordan-laugh.webp",
+  "title": "Can't stop laughing",
+  "categories": [
+   "haha"
+  ],
+  "tags": "lmao laugh funny",
+  "width": 200,
+  "height": 164,
+  "credit": "GIPHY"
+ },
+ "rofl": {
+  "id": "rofl",
+  "file": "/gifs/rofl.webp",
+  "title": "ROFL",
+  "categories": [
+   "haha"
+  ],
+  "tags": "rofl laugh rolling funny",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "wow": {
+  "id": "wow",
+  "file": "/gifs/wow.webp",
+  "title": "Say what?",
+  "categories": [
+   "mood",
+   "haha"
+  ],
+  "tags": "wow shocked surprised what",
+  "width": 200,
+  "height": 150,
+  "credit": "GIPHY"
+ },
+ "glasses-wow": {
+  "id": "glasses-wow",
+  "file": "/gifs/glasses-wow.webp",
+  "title": "Whoa",
+  "categories": [
+   "mood"
+  ],
+  "tags": "wow whoa surprised glasses",
+  "width": 200,
+  "height": 170,
+  "credit": "GIPHY"
+ },
+ "mind-blown": {
+  "id": "mind-blown",
+  "file": "/gifs/mind-blown.webp",
+  "title": "Mind blown",
+  "categories": [
+   "mood"
+  ],
+  "tags": "mind blown shocked wow",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "wow-pop": {
+  "id": "wow-pop",
+  "file": "/gifs/wow-pop.webp",
+  "title": "WOW!",
+  "categories": [
+   "mood"
+  ],
+  "tags": "wow amazing pop",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "crying": {
+  "id": "crying",
+  "file": "/gifs/crying.webp",
+  "title": "Crying",
+  "categories": [
+   "mood"
+  ],
+  "tags": "cry sad tears",
+  "width": 200,
+  "height": 198,
+  "credit": "GIPHY"
+ },
+ "heartbreak": {
+  "id": "heartbreak",
+  "file": "/gifs/heartbreak.webp",
+  "title": "Heartbroken",
+  "categories": [
+   "mood",
+   "love"
+  ],
+  "tags": "heartbreak broken sad",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "campfire": {
+  "id": "campfire",
+  "file": "/gifs/campfire.webp",
+  "title": "Fire",
+  "categories": [
+   "hype"
+  ],
+  "tags": "fire lit campfire hot",
+  "width": 200,
+  "height": 356,
+  "credit": "GIPHY"
+ },
+ "sorry": {
+  "id": "sorry",
+  "file": "/gifs/sorry.webp",
+  "title": "Sorry",
+  "categories": [
+   "mood"
+  ],
+  "tags": "sorry oops apologies",
+  "width": 200,
+  "height": 132,
+  "credit": "GIPHY"
+ },
+ "thank-you": {
+  "id": "thank-you",
+  "file": "/gifs/thank-you.webp",
+  "title": "Thank you",
+  "categories": [
+   "mood",
+   "hello"
+  ],
+  "tags": "thanks thank you grateful",
+  "width": 200,
+  "height": 142,
+  "credit": "GIPHY"
+ },
+ "thumbs-up": {
+  "id": "thumbs-up",
+  "file": "/gifs/thumbs-up.webp",
+  "title": "Thumbs up",
+  "categories": [
+   "mood"
+  ],
+  "tags": "ok okay thumbs up good",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "yes": {
+  "id": "yes",
+  "file": "/gifs/yes.webp",
+  "title": "YES",
+  "categories": [
+   "hype"
+  ],
+  "tags": "yes agree excited",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "nope": {
+  "id": "nope",
+  "file": "/gifs/nope.webp",
+  "title": "Nope",
+  "categories": [
+   "mood",
+   "haha"
+  ],
+  "tags": "no nope nah",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "shrug": {
+  "id": "shrug",
+  "file": "/gifs/shrug.webp",
+  "title": "Shrug",
+  "categories": [
+   "mood"
+  ],
+  "tags": "shrug whatever idk",
+  "width": 200,
+  "height": 112,
+  "credit": "GIPHY"
+ },
+ "cool": {
+  "id": "cool",
+  "file": "/gifs/cool.webp",
+  "title": "Too cool",
+  "categories": [
+   "mood"
+  ],
+  "tags": "cool sunglasses chill",
+  "width": 200,
+  "height": 114,
+  "credit": "GIPHY"
+ },
+ "excited": {
+  "id": "excited",
+  "file": "/gifs/excited.webp",
+  "title": "So excited",
+  "categories": [
+   "hype"
+  ],
+  "tags": "excited yay happy",
+  "width": 200,
+  "height": 258,
+  "credit": "GIPHY"
+ },
+ "anime-excited": {
+  "id": "anime-excited",
+  "file": "/gifs/anime-excited.webp",
+  "title": "Eeeek!",
+  "categories": [
+   "hype",
+   "cute"
+  ],
+  "tags": "excited happy cute anime",
+  "width": 200,
+  "height": 220,
+  "credit": "GIPHY"
+ },
+ "eye-roll": {
+  "id": "eye-roll",
+  "file": "/gifs/eye-roll.webp",
+  "title": "Eye roll",
+  "categories": [
+   "mood"
+  ],
+  "tags": "eye roll whatever annoyed",
+  "width": 200,
+  "height": 152,
+  "credit": "GIPHY"
+ },
+ "facepalm": {
+  "id": "facepalm",
+  "file": "/gifs/facepalm.webp",
+  "title": "Facepalm",
+  "categories": [
+   "mood",
+   "haha"
+  ],
+  "tags": "facepalm omg fail",
+  "width": 200,
+  "height": 132,
+  "credit": "GIPHY"
+ },
+ "popcorn": {
+  "id": "popcorn",
+  "file": "/gifs/popcorn.webp",
+  "title": "Popcorn",
+  "categories": [
+   "mood",
+   "haha"
+  ],
+  "tags": "popcorn drama watching",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "pretty-please": {
+  "id": "pretty-please",
+  "file": "/gifs/pretty-please.webp",
+  "title": "Pretty please",
+  "categories": [
+   "cute"
+  ],
+  "tags": "please pretty cat beg",
+  "width": 200,
+  "height": 226,
+  "credit": "GIPHY"
+ },
+ "nervous": {
+  "id": "nervous",
+  "file": "/gifs/nervous.webp",
+  "title": "Nervous",
+  "categories": [
+   "mood"
+  ],
+  "tags": "nervous sweat anxious",
+  "width": 200,
+  "height": 148,
+  "credit": "GIPHY"
+ },
+ "respect": {
+  "id": "respect",
+  "file": "/gifs/respect.webp",
+  "title": "Respect",
+  "categories": [
+   "hype"
+  ],
+  "tags": "respect salute props",
+  "width": 200,
+  "height": 266,
+  "credit": "GIPHY"
+ },
+ "coffee": {
+  "id": "coffee",
+  "file": "/gifs/coffee.webp",
+  "title": "Coffee time",
+  "categories": [
+   "cute",
+   "hello"
+  ],
+  "tags": "coffee penguin morning",
+  "width": 200,
+  "height": 248,
+  "credit": "GIPHY"
+ },
+ "sparkle": {
+  "id": "sparkle",
+  "file": "/gifs/sparkle.webp",
+  "title": "Sparkle",
+  "categories": [
+   "cute"
+  ],
+  "tags": "sparkle magic shine",
+  "width": 200,
+  "height": 134,
+  "credit": "GIPHY"
+ },
+ "cat-blep": {
+  "id": "cat-blep",
+  "file": "/gifs/cat-blep.webp",
+  "title": "Blep",
+  "categories": [
+   "cute"
+  ],
+  "tags": "cat blep cute tongue",
+  "width": 200,
+  "height": 198,
+  "credit": "GIPHY"
+ },
+ "party-dog": {
+  "id": "party-dog",
+  "file": "/gifs/party-dog.webp",
+  "title": "Party pup",
+  "categories": [
+   "cute",
+   "hype"
+  ],
+  "tags": "dog party pup birthday yay",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ },
+ "cozy-dog": {
+  "id": "cozy-dog",
+  "file": "/gifs/cozy-dog.webp",
+  "title": "Cozy pup",
+  "categories": [
+   "cute"
+  ],
+  "tags": "dog cozy cute bed",
+  "width": 200,
+  "height": 200,
+  "credit": "GIPHY"
+ }
+}
