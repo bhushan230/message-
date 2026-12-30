@@ -104,6 +104,8 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   const connectTimeoutRef = useRef<number | null>(null);
   const disconnectTimerRef = useRef<number | null>(null);
   const iceConfigRef = useRef<RTCIceServer[]>(DEFAULT_ICE);
+  const iceLoadedRef = useRef(false);
+  const iceFetchRef = useRef<Promise<void> | null>(null);
   const partnerRef = useRef<Member | null>(partner);
   const onlineRef = useRef(partnerOnline);
 
@@ -115,14 +117,33 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     setCall(next);
   }, []);
 
-  // Fetch ICE config once (supports TURN via SOTTO_ICE_SERVERS on the server).
-  useEffect(() => {
-    let cancelled = false;
-    api<{ iceServers: RTCIceServer[] }>('/rtc-config')
-      .then((res) => { if (!cancelled && Array.isArray(res.iceServers)) iceConfigRef.current = res.iceServers; })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
+  // Fetch ICE config (supports TURN via SOTTO_ICE_SERVERS on the server).
+  // Retries on demand before each call so a transient failure at page load
+  // never leaves the session stuck on STUN-only defaults.
+  const loadIceConfig = useCallback(async () => {
+    if (iceLoadedRef.current) return;
+    if (!iceFetchRef.current) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 8000);
+      iceFetchRef.current = api<{ iceServers: RTCIceServer[] }>('/rtc-config', { signal: controller.signal })
+        .then((res) => {
+          if (Array.isArray(res.iceServers) && res.iceServers.length) {
+            iceConfigRef.current = res.iceServers;
+            iceLoadedRef.current = true;
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          window.clearTimeout(timer);
+          iceFetchRef.current = null;
+        });
+    }
+    await iceFetchRef.current;
   }, []);
+
+  useEffect(() => {
+    void loadIceConfig();
+  }, [loadIceConfig]);
 
   const sendRtc = useCallback(async (payload: Omit<RtcPayload, 't'>) => {
     if (!socket || !pairKey || !socket.connected) return;
@@ -215,6 +236,10 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     };
     pc.onnegotiationneeded = async () => {
       if (pcRef.current !== pc) return;
+      // Only the caller (impolite peer) creates the offer. The callee waits
+      // for that offer and answers it, so the two sides never collide with
+      // simultaneous offers (rollback is unreliable on some mobile browsers).
+      if (politeRef.current) return;
       try {
         makingOfferRef.current = true;
         await pc.setLocalDescription();
@@ -263,11 +288,16 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       }
     };
 
-    pc.addTransceiver(audio, { direction: 'sendrecv' });
-    const videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
-    videoSenderRef.current = videoTransceiver.sender;
-    if (cameraTrackRef.current) {
-      try { await videoTransceiver.sender.replaceTrack(cameraTrackRef.current); } catch { /* ignore */ }
+    // The caller creates the transceivers and the offer. The callee waits for
+    // that offer and attaches its own tracks to the offered transceivers, so
+    // there is never an offer collision and both sides send media.
+    if (!polite) {
+      pc.addTransceiver(audio, { direction: 'sendrecv' });
+      const videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+      videoSenderRef.current = videoTransceiver.sender;
+      if (cameraTrackRef.current) {
+        try { await videoTransceiver.sender.replaceTrack(cameraTrackRef.current); } catch { /* ignore */ }
+      }
     }
   }, [applyCall, finishCall, sendRtc]);
 
@@ -314,6 +344,22 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       }
       await flushCandidates(pc);
       if (description.type === 'offer' && pcRef.current === pc) {
+        // Callee: wire local audio/camera/screen tracks into the transceivers
+        // created by the caller's offer before answering so both sides send.
+        if (politeRef.current) {
+          for (const tr of pc.getTransceivers()) {
+            const kind = tr.receiver.track?.kind;
+            if (kind === 'audio' && audioTrackRef.current) {
+              tr.direction = 'sendrecv';
+              try { await tr.sender.replaceTrack(audioTrackRef.current); } catch { /* ignore */ }
+            } else if (kind === 'video') {
+              tr.direction = 'sendrecv';
+              if (!videoSenderRef.current) videoSenderRef.current = tr.sender;
+              const localVideo = screenTrackRef.current ?? cameraTrackRef.current ?? null;
+              try { await tr.sender.replaceTrack(localVideo); } catch { /* ignore */ }
+            }
+          }
+        }
         await pc.setLocalDescription();
         if (pc.localDescription && pcRef.current === pc) {
           await sendRtc({ kind: 'description', callId, description: pc.localDescription.toJSON() });
@@ -390,6 +436,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         if (ringStopRef.current) { try { ringStopRef.current(); } catch { /* ignore */ } ringStopRef.current = null; }
         applyCall({ ...cur, phase: 'connecting' });
         try {
+          await loadIceConfig();
           await createPeer(cur.callId, false);
           connectTimeoutRef.current = window.setTimeout(() => {
             connectTimeoutRef.current = null;
@@ -440,7 +487,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         return;
       }
     }
-  }, [applyCall, cleanup, createPeer, finishCall, handleDescription, handleIce, myUserId, sendRtc]);
+  }, [applyCall, cleanup, createPeer, finishCall, handleDescription, handleIce, loadIceConfig, myUserId, sendRtc]);
 
   // Incoming encrypted RTC signals.
   useEffect(() => {
@@ -479,6 +526,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       return;
     }
     try {
+      void loadIceConfig();
       const stream = await acquireMedia(mode);
       if (callRef.current) {
         stream.getTracks().forEach((t) => t.stop());
@@ -528,7 +576,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         detail: mode === 'video' ? 'Allow microphone and camera access, then try again.' : 'Allow microphone access, then try again.',
       });
     }
-  }, [applyCall, cleanup, finishCall, sendRtc, socket, toast, updatePreview]);
+  }, [applyCall, cleanup, finishCall, loadIceConfig, sendRtc, socket, toast, updatePreview]);
 
   const acceptCall = useCallback(async () => {
     const cur = callRef.current;
@@ -554,6 +602,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       else if (video) video.stop();
       applyCall({ ...latest, phase: 'connecting', cameraOn: !!cameraTrackRef.current });
       updatePreview();
+      await loadIceConfig();
       await createPeer(cur.callId, true);
       await sendRtc({ kind: 'accept', callId: cur.callId });
       notifyMedia();
@@ -579,7 +628,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     } finally {
       acceptingRef.current = false;
     }
-  }, [applyCall, cleanup, createPeer, finishCall, notifyMedia, sendRtc, toast, updatePreview]);
+  }, [applyCall, cleanup, createPeer, finishCall, loadIceConfig, notifyMedia, sendRtc, toast, updatePreview]);
 
   const declineCall = useCallback(() => {
     const cur = callRef.current;
