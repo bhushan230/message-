@@ -82,10 +82,11 @@ function prepareCameraTrack(track: MediaStreamTrack | null): MediaStreamTrack | 
   return track;
 }
 
-// Cap the encoder at a bitrate mobile uplinks can sustain. "balanced" lets
-// WebRTC trade resolution for frame rate when the link tightens so the remote
-// video keeps moving instead of freezing at a sharp but stalled frame.
-const VIDEO_MAX_BITRATE = 4_000_000;
+// Give the encoder a high ceiling so good connections carry crisp full-HD
+// detail, while "balanced" degradation lets WebRTC trade resolution for frame
+// rate on tight mobile uplinks so the remote video keeps moving instead of
+// freezing at a sharp but stalled frame.
+const VIDEO_MAX_BITRATE = 8_000_000;
 async function tuneVideoSender(sender: RTCRtpSender | null): Promise<void> {
   if (!sender) return;
   try {
