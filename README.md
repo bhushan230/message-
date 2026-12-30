@@ -161,7 +161,7 @@ If you need a hardware-enforced guarantee, use a native wrapper with platform ca
 
 ## Calls
 
-- **Audio and video** over peer-to-peer WebRTC. Signaling rides the existing encrypted Socket.IO relay, sealed with the pair key.
+- **Audio and video** over peer-to-peer WebRTC. Signaling rides the existing encrypted Socket.IO relay, sealed with the pair key. The camera is requested at up to 1080p / 30 fps with a motion content hint, and the video sender is tuned for a 6 Mbps cap with resolution kept ahead of frame rate on congested links.
 - **Screen sharing is disabled.** There is no share control in the call UI, `navigator.mediaDevices.getDisplayMedia` is overridden to reject with `NotAllowedError`, and the relay sends `Permissions-Policy: display-capture=()`. Neither side can share a screen or window from Sotto.
 - **Desktop layout (Google Meet style):** on laptops and desktops the remote video sits in a large rounded frame over a blurred backdrop; the encryption pill and call timer sit top-right; your self preview is a rounded PiP at bottom-right; controls sit in a centred dark pill with circular icon buttons and labels (Mute, Camera off, End).
 - **Mobile layout (WhatsApp style, ≤720 px):** the remote video is full-bleed; your partner’s name and the encrypted timer overlay the top centre; your self preview is a portrait PiP at top-right; round icon-only controls sit along the bottom, with the end-call button as a wide red pill.

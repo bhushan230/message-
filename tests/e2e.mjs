@@ -523,6 +523,21 @@ try {
   assert.equal(await pageA.locator('.call-sharing-banner').count(), 0, 'no sharing banner exists');
   check('video call connected with live remote video + audio; screen stays still; screen sharing locked off');
 
+  const camera = await pageA.evaluate(() => {
+    const track = document.querySelector('.call-local-video')?.srcObject?.getVideoTracks?.()[0];
+    if (!track) return null;
+    const settings = track.getSettings();
+    return {
+      contentHint: track.contentHint,
+      width: settings.width || 0,
+      height: settings.height || 0,
+      frameRate: settings.frameRate || 0,
+    };
+  });
+  assert.ok(camera && camera.width >= 1280 && camera.height >= 720, `camera captures at least 720p: ${JSON.stringify(camera)}`);
+  assert.equal(camera.contentHint, 'motion', 'camera track uses motion content hint');
+  check(`camera captures high resolution (${camera.width}×${camera.height} @ ${Math.round(camera.frameRate)}fps)`);
+
   // Desktop layout (Google Meet style): framed remote video, bottom-right self PiP,
   // centred pill with circular icon buttons and labels.
   const boxScript = `

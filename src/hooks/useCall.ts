@@ -62,12 +62,44 @@ function mediaErrorMessage(err: unknown): string {
   return 'Could not access your microphone or camera';
 }
 
+// Ask for the sharpest camera feed the device can deliver. "ideal" falls back
+// gracefully on cameras that top out at 720p or 4:3.
+const VIDEO_CONSTRAINTS: MediaTrackConstraints = {
+  width: { ideal: 1920 },
+  height: { ideal: 1080 },
+  frameRate: { ideal: 30, max: 30 },
+  facingMode: 'user',
+};
+
+function prepareCameraTrack(track: MediaStreamTrack | null): MediaStreamTrack | null {
+  if (!track) return null;
+  try { track.contentHint = 'motion'; } catch { /* not supported */ }
+  return track;
+}
+
+// Lift WebRTC's conservative default bitrate ceiling and tell the encoder to
+// protect sharpness over dropping resolution when the link is tight.
+const VIDEO_MAX_BITRATE = 6_000_000;
+async function tuneVideoSender(sender: RTCRtpSender | null): Promise<void> {
+  if (!sender) return;
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+    const enc = params.encodings[0];
+    enc.maxBitrate = VIDEO_MAX_BITRATE;
+    enc.maxFramerate = 30;
+    enc.scaleResolutionDownBy = 1;
+    params.degradationPreference = 'maintain-resolution';
+    await sender.setParameters(params);
+  } catch {
+    /* browser does not allow tuning this sender — keep default encoding */
+  }
+}
+
 async function acquireMedia(mode: 'audio' | 'video'): Promise<MediaStream> {
   return navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    video: mode === 'video'
-      ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
-      : false,
+    video: mode === 'video' ? VIDEO_CONSTRAINTS : false,
   });
 }
 
@@ -233,6 +265,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       try {
         makingOfferRef.current = true;
         await pc.setLocalDescription();
+        await tuneVideoSender(videoSenderRef.current);
         if (pc.localDescription && pcRef.current === pc) {
           await sendRtc({ kind: 'description', callId, description: pc.localDescription.toJSON() });
         }
@@ -288,6 +321,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       if (cameraTrackRef.current) {
         try { await videoTransceiver.sender.replaceTrack(cameraTrackRef.current); } catch { /* ignore */ }
       }
+      await tuneVideoSender(videoTransceiver.sender);
     }
   }, [applyCall, finishCall, sendRtc]);
 
@@ -335,6 +369,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
           }
         }
         await pc.setLocalDescription();
+        await tuneVideoSender(videoSenderRef.current);
         if (pc.localDescription && pcRef.current === pc) {
           await sendRtc({ kind: 'description', callId, description: pc.localDescription.toJSON() });
         }
@@ -513,7 +548,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       }
       audioTrackRef.current = audio;
       if (mode === 'video' && video) {
-        cameraTrackRef.current = video;
+        cameraTrackRef.current = prepareCameraTrack(video);
       } else if (video) {
         video.stop();
       }
@@ -570,7 +605,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         return;
       }
       audioTrackRef.current = audio;
-      if (cur.mode === 'video' && video) cameraTrackRef.current = video;
+      if (cur.mode === 'video' && video) cameraTrackRef.current = prepareCameraTrack(video);
       else if (video) video.stop();
       applyCall({ ...latest, phase: 'connecting', cameraOn: !!cameraTrackRef.current });
       updatePreview();
@@ -646,7 +681,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     } else {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          video: VIDEO_CONSTRAINTS,
           audio: false,
         });
         const latest = callRef.current;
@@ -654,7 +689,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
-        cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+        cameraTrackRef.current = prepareCameraTrack(stream.getVideoTracks()[0] || null);
       } catch (err) {
         toast({ kind: 'error', title: mediaErrorMessage(err) });
         return;
@@ -667,6 +702,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       return;
     }
     try { await videoSenderRef.current?.replaceTrack(cameraTrackRef.current ?? null); } catch { /* ignore */ }
+    await tuneVideoSender(videoSenderRef.current);
     updatePreview();
     applyCall({ ...latest, cameraOn: !!cameraTrackRef.current });
     notifyMedia();
