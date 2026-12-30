@@ -31,8 +31,11 @@ const DATA_DIR = process.env.SOTTO_DATA || path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const AVATAR_DIR = path.join(DATA_DIR, 'avatars');
 const DIST_DIR = path.join(ROOT, 'dist');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-fs.mkdirSync(AVATAR_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+fs.mkdirSync(AVATAR_DIR, { recursive: true, mode: 0o700 });
+// Ciphertext at rest is private to the relay process user.
+try { fs.chmodSync(UPLOAD_DIR, 0o700); } catch { /* best effort */ }
+try { fs.chmodSync(AVATAR_DIR, 0o700); } catch { /* best effort */ }
 
 const PORT = Number(process.env.PORT || 8787);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -124,12 +127,6 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS avatars (
-    user_id TEXT PRIMARY KEY,
-    size INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  );
-
   CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   CREATE INDEX IF NOT EXISTS idx_members_user ON room_members(user_id);
   CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, created_at);
@@ -138,6 +135,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_blobs_room ON blobs(room_id);
   CREATE INDEX IF NOT EXISTS idx_invites_creator ON invites(creator_id);
 `);
+
+// Profile photos live as opaque ciphertext files under AVATAR_DIR. Drop the
+// metadata table created by early builds so the database holds no avatar state.
+db.exec('DROP TABLE IF EXISTS avatars');
 
 const q = {
   userById: db.prepare('SELECT * FROM users WHERE id = ?'),
@@ -163,10 +164,8 @@ const q = {
   deleteRoom: db.prepare('DELETE FROM rooms WHERE id = ?'),
   insertMember: db.prepare('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)'),
   memberByUser: db.prepare('SELECT * FROM room_members WHERE user_id = ?'),
-  membersByRoom: db.prepare(`SELECT u.id, u.username, u.enc_pub, u.sig_pub, u.last_seen, rm.joined_at,
-      a.size AS avatar_size, a.updated_at AS avatar_updated_at
+  membersByRoom: db.prepare(`SELECT u.id, u.username, u.enc_pub, u.sig_pub, u.last_seen, rm.joined_at
     FROM room_members rm JOIN users u ON u.id = rm.user_id
-    LEFT JOIN avatars a ON a.user_id = u.id
     WHERE rm.room_id = ? ORDER BY rm.joined_at ASC, u.username ASC`),
   deleteMembersByRoom: db.prepare('DELETE FROM room_members WHERE room_id = ?'),
 
@@ -192,11 +191,6 @@ const q = {
   countBlobsByRoom: db.prepare('SELECT COUNT(*) AS n FROM blobs WHERE room_id = ?'),
   orphanBlobs: db.prepare('SELECT id FROM blobs WHERE message_id IS NULL AND created_at < ?'),
   deleteBlob: db.prepare('DELETE FROM blobs WHERE id = ?'),
-
-  avatarByUser: db.prepare('SELECT * FROM avatars WHERE user_id = ?'),
-  upsertAvatar: db.prepare(`INSERT INTO avatars (user_id, size, updated_at) VALUES (?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET size = excluded.size, updated_at = excluded.updated_at`),
-  deleteAvatar: db.prepare('DELETE FROM avatars WHERE user_id = ?'),
 };
 
 // A stable process secret used only to make unknown-user auth params
@@ -279,9 +273,19 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // Serialization helpers
 // ---------------------------------------------------------------------------
+function avatarPath(userId) {
+  return path.join(AVATAR_DIR, userId);
+}
+
+// Metadata is derived from the ciphertext file itself — no database rows.
 function avatarMetaFor(userId) {
-  const row = q.avatarByUser.get(userId);
-  return row ? { updatedAt: row.updated_at, size: row.size } : null;
+  try {
+    const st = fs.statSync(avatarPath(userId));
+    if (!st.isFile()) return null;
+    return { updatedAt: Math.round(st.mtimeMs), size: st.size };
+  } catch {
+    return null;
+  }
 }
 
 function getRoomForUser(userId) {
@@ -296,7 +300,7 @@ function getRoomForUser(userId) {
     sigPub: JSON.parse(m.sig_pub),
     joinedAt: m.joined_at,
     lastSeen: m.last_seen ?? null,
-    avatar: m.avatar_updated_at != null ? { updatedAt: m.avatar_updated_at, size: m.avatar_size } : null,
+    avatar: avatarMetaFor(m.id),
   }));
   return { id: room.id, createdAt: room.created_at, members };
 }
@@ -728,13 +732,8 @@ api.get('/blobs/:id', requireAuth, requireRoom, (req, res) => {
 // ---------------------------------------------------------------------------
 // Encrypted profile photos (visible only to the two room members)
 // ---------------------------------------------------------------------------
-function avatarPath(userId) {
-  return path.join(AVATAR_DIR, userId);
-}
-
 function deleteAvatarForUser(userId) {
   try { fs.unlinkSync(avatarPath(userId)); } catch { /* already gone */ }
-  q.deleteAvatar.run(userId);
 }
 
 api.put('/profile/avatar', requireAuth, requireRoom, express.raw({ type: 'application/octet-stream', limit: MAX_AVATAR_BYTES }), (req, res) => {
@@ -750,8 +749,8 @@ api.put('/profile/avatar', requireAuth, requireRoom, express.raw({ type: 'applic
   const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   fs.writeFileSync(tmpPath, data, { mode: 0o600 });
   fs.renameSync(tmpPath, filePath);
-  q.upsertAvatar.run(req.user.id, data.length, t);
-  const avatar = { updatedAt: t, size: data.length };
+  fs.utimesSync(filePath, new Date(t), new Date(t));
+  const avatar = avatarMetaFor(req.user.id) ?? { updatedAt: t, size: data.length };
   io.to(`room:${req.room.id}`).emit('profile:update', { userId: req.user.id, avatar });
   res.json({ avatar });
 });
@@ -770,15 +769,11 @@ api.get('/members/:id/avatar', requireAuth, requireRoom, (req, res) => {
   if (!req.room.members.some((m) => m.id === targetId)) {
     return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
   }
-  const row = q.avatarByUser.get(targetId);
-  if (!row) return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
-  const filePath = avatarPath(targetId);
-  if (!fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
-  }
+  const meta = avatarMetaFor(targetId);
+  if (!meta) return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Length', String(row.size));
-  fs.createReadStream(filePath).pipe(res);
+  res.setHeader('Content-Length', String(meta.size));
+  fs.createReadStream(avatarPath(targetId)).pipe(res);
 });
 
 api.get('/rtc-config', requireAuth, (req, res) => {

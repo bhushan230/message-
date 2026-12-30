@@ -860,6 +860,9 @@ test('profile photos are room-scoped opaque ciphertext with metadata and live br
   const idA = reg.maya.id;
   const idB = reg.theo.id;
   const avatarDir = path.join(srv.dataDir, 'avatars');
+  const avatarsTable = () => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'avatars'").get();
+  assert.equal(avatarsTable(), undefined, 'profile photos must not create a SQLite table');
+  assert.equal(fs.statSync(avatarDir).mode & 0o777, 0o700, 'avatar directory is private to the relay user');
 
   // Validation: too small, wrong body shape, oversized, anonymous, unpaired.
   const tiny = await A.call('PUT', '/api/profile/avatar', {
@@ -899,6 +902,7 @@ test('profile photos are room-scoped opaque ciphertext with metadata and live br
   assert.deepEqual(evB.avatar, put1.data.avatar);
   assert.deepEqual(fs.readFileSync(path.join(avatarDir, idA)), avatar1);
   assert.equal(fs.statSync(path.join(avatarDir, idA)).mode & 0o777, 0o600);
+  assert.equal(Math.round(fs.statSync(path.join(avatarDir, idA)).mtimeMs), put1.data.avatar.updatedAt, 'metadata comes from the file stat');
 
   // Metadata appears in session/room payloads for both partners; no ciphertext or keys leak.
   const meA = await A.call('GET', '/api/me');
@@ -947,7 +951,7 @@ test('profile photos are room-scoped opaque ciphertext with metadata and live br
   await cleared;
   assert.equal((await B.call('GET', `/api/members/${idA}/avatar`)).res.status, 404);
   assert.deepEqual(fs.readdirSync(avatarDir), []);
-  assert.equal(dbCount('SELECT COUNT(*) AS n FROM avatars WHERE user_id = ?', idA), 0);
+  assert.equal(avatarsTable(), undefined);
   assert.equal((await B.call('GET', '/api/me')).data.room.members.find((m) => m.id === idA).avatar, null);
 });
 
@@ -1038,7 +1042,6 @@ test('attachments are capped per room, orphaned blobs expire, and leaving dissol
   assert.equal(db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomDE), undefined);
   assert.equal(dbCount('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?', roomDE), 0);
   assert.equal(dbCount('SELECT COUNT(*) AS n FROM blobs WHERE room_id = ?', roomDE), 0);
-  assert.equal(dbCount('SELECT COUNT(*) AS n FROM avatars WHERE user_id IN (?, ?)', reg.iris.id, reg.kai.id), 0);
   assert.deepEqual(fs.readdirSync(srv.uploadsDir), []);
   assert.deepEqual(fs.readdirSync(avatarDir), []);
   assert.equal((await E.call('GET', '/api/room')).data.room, null);

@@ -643,15 +643,16 @@ try {
   const storedAvatar = fs.readFileSync(storedAvatarPath);
   assert.equal(storedAvatar.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])), false, 'relay stores ciphertext, not a JPEG');
   assert.equal(storedAvatar.includes(Buffer.from('Exif')), false, 'EXIF metadata never reaches the relay');
-  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 1);
-  check('relay stores only opaque ciphertext for the profile photo');
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'avatars'").get(), undefined, 'no avatars table in SQLite');
+  assert.equal(fs.statSync(storedAvatarPath).size, storedAvatar.length);
+  assert.equal(fs.statSync(storedAvatarPath).mode & 0o777, 0o600);
+  check('relay stores only opaque ciphertext for the profile photo, with no DB rows');
 
   await dismissToasts(pageA);
   await pageA.locator('[data-testid="avatar-remove"]').click();
   await pageA.waitForSelector('[data-testid="ident-self"] .avatar img', { state: 'detached', timeout: 5000 });
   await pageB.waitForSelector('[data-testid="ident-partner"] .avatar img', { state: 'detached', timeout: 5000 });
   await pageB.waitForSelector('.chat-person-avatar img', { state: 'detached', timeout: 5000 });
-  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 0);
   assert.deepEqual(fs.readdirSync(avatarDir), []);
   assert.equal(await pageA.locator('[data-testid="avatar-remove"]').count(), 0);
   assert.match(await pageA.locator('.avatar-upload').innerText(), /Add photo/);
@@ -755,7 +756,6 @@ try {
   assert.equal(countRows('SELECT COUNT(*) AS n FROM room_members'), 0);
   assert.equal(countRows('SELECT COUNT(*) AS n FROM messages'), 0);
   assert.equal(countRows('SELECT COUNT(*) AS n FROM blobs'), 0);
-  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 0);
   assert.deepEqual(fs.readdirSync(relay.uploadsDir), []);
   assert.deepEqual(fs.readdirSync(path.join(relay.dataDir, 'avatars')), []);
   check('room dissolved on both sides; DB tables empty, uploads and avatars wiped');
