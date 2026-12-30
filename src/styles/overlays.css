@@ -587,7 +587,7 @@
   will-change: auto;
 }
 
-.call-overlay--video .call-remote-video,
+.call-overlay--video .call-remote-stage,
 .call-overlay--video .call-pip {
   transition: none;
 }
@@ -599,26 +599,39 @@
   opacity: 0.85;
 }
 
-.call-remote-video {
+/* Stage clips the feed; the inner video can be digitally zoomed without
+   changing the frame or spilling over the rounded corners. */
+.call-remote-stage {
   position: absolute;
   inset: 0;
   z-index: 1;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  background: transparent;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 0.45s ease;
   pointer-events: none;
+  background: transparent;
 }
 
-.call-remote-video.is-visible {
+.call-remote-stage.is-visible {
   opacity: 1;
+}
+
+.call-remote-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transform: scale(var(--call-zoom, 1));
+  transform-origin: center;
+  background: transparent;
+  pointer-events: none;
 }
 
 /* Desktop (Google Meet feel): the remote feed sits in a large rounded frame
    over a blurred backdrop; the self-view and controls anchor to the corners. */
-.call-overlay.has-remote-video .call-remote-video.is-visible {
+.call-overlay.has-remote-video .call-remote-stage.is-visible {
   --call-frame-inset: clamp(10px, 1.5vw, 20px);
   inset: var(--call-frame-inset);
   width: calc(100% - 2 * var(--call-frame-inset));
@@ -670,6 +683,74 @@
 
 .call-pill svg {
   color: var(--mint);
+}
+
+.call-pill--warn {
+  color: #ffd2b8;
+  border-color: rgba(255, 156, 114, 0.36);
+}
+
+.call-pill--warn svg {
+  color: var(--ember);
+}
+
+.call-zoom-btn {
+  position: absolute;
+  z-index: 8;
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  left: clamp(16px, 2.6vw, 34px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(8, 10, 16, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.call-zoom-btn:hover {
+  background: rgba(18, 22, 33, 0.78);
+  border-color: rgba(124, 245, 196, 0.38);
+}
+
+.call-zoom-btn svg {
+  color: var(--mint);
+}
+
+.call-tap-play {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(8, 10, 16, 0.84);
+  border: 1px solid rgba(124, 245, 196, 0.42);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.9);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.call-tap-play svg {
+  color: var(--mint);
+  flex: none;
 }
 
 .call-timer {

@@ -17,13 +17,14 @@ export interface CallState {
   cameraOn: boolean;
   remoteVideoOn: boolean;
   connectedAt: number | null;
+  reconnecting: boolean;
 }
 
 type ToastFn = (t: { kind: 'info' | 'success' | 'warning' | 'error'; title: string; detail?: string }) => void;
 
 interface RtcPayload {
   t: 'rtc';
-  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'description' | 'ice' | 'media';
+  kind: 'invite' | 'accept' | 'decline' | 'busy' | 'end' | 'description' | 'ice' | 'media' | 'restart';
   callId: string;
   mode?: 'audio' | 'video';
   description?: RTCSessionDescriptionInit;
@@ -62,14 +63,18 @@ function mediaErrorMessage(err: unknown): string {
   return 'Could not access your microphone or camera';
 }
 
+type FacingMode = 'user' | 'environment';
+
 // Ask for the sharpest camera feed the device can deliver. "ideal" falls back
 // gracefully on cameras that top out at 720p or 4:3.
-const VIDEO_CONSTRAINTS: MediaTrackConstraints = {
-  width: { ideal: 1920 },
-  height: { ideal: 1080 },
-  frameRate: { ideal: 30, max: 30 },
-  facingMode: 'user',
-};
+function videoConstraints(facingMode: FacingMode = 'user'): MediaTrackConstraints {
+  return {
+    width: { ideal: 1920 },
+    height: { ideal: 1080 },
+    frameRate: { ideal: 30, max: 30 },
+    facingMode: { ideal: facingMode },
+  };
+}
 
 function prepareCameraTrack(track: MediaStreamTrack | null): MediaStreamTrack | null {
   if (!track) return null;
@@ -77,9 +82,10 @@ function prepareCameraTrack(track: MediaStreamTrack | null): MediaStreamTrack | 
   return track;
 }
 
-// Lift WebRTC's conservative default bitrate ceiling and tell the encoder to
-// protect sharpness over dropping resolution when the link is tight.
-const VIDEO_MAX_BITRATE = 6_000_000;
+// Cap the encoder at a bitrate mobile uplinks can sustain. "balanced" lets
+// WebRTC trade resolution for frame rate when the link tightens so the remote
+// video keeps moving instead of freezing at a sharp but stalled frame.
+const VIDEO_MAX_BITRATE = 4_000_000;
 async function tuneVideoSender(sender: RTCRtpSender | null): Promise<void> {
   if (!sender) return;
   try {
@@ -89,17 +95,26 @@ async function tuneVideoSender(sender: RTCRtpSender | null): Promise<void> {
     enc.maxBitrate = VIDEO_MAX_BITRATE;
     enc.maxFramerate = 30;
     enc.scaleResolutionDownBy = 1;
-    params.degradationPreference = 'maintain-resolution';
+    params.degradationPreference = 'balanced';
     await sender.setParameters(params);
   } catch {
-    /* browser does not allow tuning this sender — keep default encoding */
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+      const enc = params.encodings[0];
+      enc.maxBitrate = VIDEO_MAX_BITRATE;
+      enc.maxFramerate = 30;
+      await sender.setParameters(params);
+    } catch {
+      /* browser does not allow tuning this sender — keep default encoding */
+    }
   }
 }
 
-async function acquireMedia(mode: 'audio' | 'video'): Promise<MediaStream> {
+async function acquireMedia(mode: 'audio' | 'video', facingMode: FacingMode = 'user'): Promise<MediaStream> {
   return navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    video: mode === 'video' ? VIDEO_CONSTRAINTS : false,
+    video: mode === 'video' ? videoConstraints(facingMode) : false,
   });
 }
 
@@ -107,6 +122,10 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   const [call, setCall] = useState<CallState | null>(null);
   const [localPreview, setLocalPreview] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  // Bumped whenever the remote track list or mute state changes so the
+  // overlay can re-assert playback without replacing the stream object.
+  const [remoteTrackTick, setRemoteTrackTick] = useState(0);
+  const [canSwitchCamera, setCanSwitchCamera] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -122,10 +141,13 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   const politeRef = useRef(false);
   const ignoreOfferRef = useRef(false);
   const acceptingRef = useRef(false);
+  const switchingCameraRef = useRef(false);
+  const facingModeRef = useRef<FacingMode>('user');
   const ringStopRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
   const disconnectTimerRef = useRef<number | null>(null);
+  const lastRestartRef = useRef(0);
   const iceConfigRef = useRef<RTCIceServer[]>(DEFAULT_ICE);
   const iceLoadedRef = useRef(false);
   const iceFetchRef = useRef<Promise<void> | null>(null);
@@ -183,10 +205,30 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     setLocalPreview(active ? new MediaStream([active]) : null);
   }, []);
 
+  const refreshCameraCount = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setCanSwitchCamera(devices.filter((d) => d.kind === 'videoinput').length > 1);
+    } catch {
+      setCanSwitchCamera(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCameraCount();
+    const media = navigator.mediaDevices;
+    if (!media?.addEventListener) return undefined;
+    const onChange = () => { void refreshCameraCount(); };
+    media.addEventListener('devicechange', onChange);
+    return () => media.removeEventListener('devicechange', onChange);
+  }, [refreshCameraCount]);
+
   const cleanup = useCallback(() => {
     clearTimer(ringTimeoutRef);
     clearTimer(connectTimeoutRef);
     clearTimer(disconnectTimerRef);
+    lastRestartRef.current = 0;
+    facingModeRef.current = 'user';
     if (ringStopRef.current) {
       try { ringStopRef.current(); } catch { /* ignore */ }
       ringStopRef.current = null;
@@ -243,13 +285,22 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     const pc = new RTCPeerConnection({ iceServers: iceConfigRef.current });
     pcRef.current = pc;
     politeRef.current = polite;
+    // One stable MediaStream for the whole call. New tracks are added to it
+    // in place so the <video> never has its srcObject swapped mid-call (which
+    // pauses playback and shows a frozen frame on mobile browsers).
     const remote = new MediaStream();
     remoteStreamRef.current = remote;
+    setRemoteStream(remote);
 
     pc.ontrack = (ev) => {
-      if (pcRef.current !== pc || !remoteStreamRef.current) return;
-      try { remoteStreamRef.current.addTrack(ev.track); } catch { /* already added */ }
-      setRemoteStream(new MediaStream(remoteStreamRef.current.getTracks()));
+      if (pcRef.current !== pc || remoteStreamRef.current !== remote) return;
+      try {
+        if (!remote.getTracks().some((t) => t.id === ev.track.id)) remote.addTrack(ev.track);
+      } catch { /* already added */ }
+      try {
+        ev.track.addEventListener('unmute', () => setRemoteTrackTick((n) => n + 1));
+      } catch { /* ignore */ }
+      setRemoteTrackTick((n) => n + 1);
     };
     pc.onicecandidate = (ev) => {
       if (ev.candidate && pcRef.current === pc) {
@@ -283,6 +334,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       if (state === 'connected') {
         clearTimer(disconnectTimerRef);
         clearTimer(connectTimeoutRef);
+        lastRestartRef.current = 0;
         if (ringTimeoutRef.current !== null) {
           window.clearTimeout(ringTimeoutRef.current);
           ringTimeoutRef.current = null;
@@ -290,23 +342,39 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         if (ringStopRef.current) { try { ringStopRef.current(); } catch { /* ignore */ } ringStopRef.current = null; }
         if (cur.phase !== 'active') {
           playConnect();
-          applyCall({ ...cur, phase: 'active', connectedAt: Date.now() });
+          applyCall({ ...cur, phase: 'active', connectedAt: Date.now(), reconnecting: false });
+        } else if (cur.reconnecting) {
+          applyCall({ ...cur, reconnecting: false });
         }
-      } else if (state === 'failed') {
-        void sendRtc({ kind: 'end', callId, reason: 'connection' });
-        finishCall(cur.connectedAt ? 'Call dropped' : 'Could not connect the call', cur.connectedAt);
-      } else if (state === 'disconnected') {
+      } else if (state === 'failed' || state === 'disconnected') {
+        if (cur.phase !== 'active' && cur.phase !== 'connecting') return;
+        if (cur.phase === 'active' && !cur.reconnecting) {
+          applyCall({ ...cur, reconnecting: true });
+        }
+        // Try to recover before giving up: the caller renegotiates with an ICE
+        // restart; the callee asks the caller to restart over the sealed
+        // signaling channel. Covers mobile network switches and NAT rebinds.
+        const now = Date.now();
+        if (now - lastRestartRef.current > 3000) {
+          lastRestartRef.current = now;
+          if (politeRef.current) {
+            void sendRtc({ kind: 'restart', callId });
+          } else {
+            try { pc.restartIce(); } catch { /* ignore */ }
+          }
+        }
         if (disconnectTimerRef.current === null) {
           disconnectTimerRef.current = window.setTimeout(() => {
             disconnectTimerRef.current = null;
-            if (pcRef.current === pc && pc.connectionState === 'disconnected') {
+            if (pcRef.current === pc && pc.connectionState !== 'connected') {
               const latest = callRef.current;
               if (latest && latest.callId === callId) {
                 void sendRtc({ kind: 'end', callId, reason: 'connection' });
-                finishCall('Call ended — connection lost', latest.connectedAt);
+                const label = latest.connectedAt ? 'Call ended — connection lost' : 'Could not connect the call';
+                finishCall(label, latest.connectedAt, latest.connectedAt ? 'warning' : 'info');
               }
             }
-          }, 5000);
+          }, cur.connectedAt ? 10_000 : 6_000);
         }
       }
     };
@@ -426,6 +494,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
           cameraOn: mode === 'video',
           remoteVideoOn: mode === 'video',
           connectedAt: null,
+          reconnecting: false,
         });
         clearTimer(ringTimeoutRef);
         ringTimeoutRef.current = window.setTimeout(() => {
@@ -494,6 +563,13 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         }
         return;
       }
+      case 'restart': {
+        if (!cur || cur.callId !== data.callId) return;
+        const pc = pcRef.current;
+        if (!pc || politeRef.current) return;
+        try { pc.restartIce(); } catch { /* ignore */ }
+        return;
+      }
     }
   }, [applyCall, cleanup, createPeer, finishCall, handleDescription, handleIce, loadIceConfig, myUserId, sendRtc]);
 
@@ -508,7 +584,13 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       }
     };
     const onDisconnect = () => {
-      if (callRef.current) finishCall('Call ended — connection lost', callRef.current.connectedAt, 'warning');
+      const cur = callRef.current;
+      if (!cur) return;
+      // An active call runs peer-to-peer: a brief signaling drop must not kill
+      // live media. Ringing/connecting calls still need signaling to proceed.
+      if (cur.phase !== 'active') {
+        finishCall('Call ended — connection lost', cur.connectedAt, 'warning');
+      }
     };
     socket.on('rtc', onRtc);
     socket.on('disconnect', onDisconnect);
@@ -549,6 +631,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       audioTrackRef.current = audio;
       if (mode === 'video' && video) {
         cameraTrackRef.current = prepareCameraTrack(video);
+        void refreshCameraCount();
       } else if (video) {
         video.stop();
       }
@@ -562,6 +645,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         cameraOn: !!cameraTrackRef.current,
         remoteVideoOn: mode === 'video',
         connectedAt: null,
+        reconnecting: false,
       });
       updatePreview();
       ringStopRef.current = startRingback();
@@ -583,7 +667,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         detail: mode === 'video' ? 'Allow microphone and camera access, then try again.' : 'Allow microphone access, then try again.',
       });
     }
-  }, [applyCall, cleanup, finishCall, loadIceConfig, sendRtc, socket, toast, updatePreview]);
+  }, [applyCall, cleanup, finishCall, loadIceConfig, refreshCameraCount, sendRtc, socket, toast, updatePreview]);
 
   const acceptCall = useCallback(async () => {
     const cur = callRef.current;
@@ -605,8 +689,12 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         return;
       }
       audioTrackRef.current = audio;
-      if (cur.mode === 'video' && video) cameraTrackRef.current = prepareCameraTrack(video);
-      else if (video) video.stop();
+      if (cur.mode === 'video' && video) {
+        cameraTrackRef.current = prepareCameraTrack(video);
+        void refreshCameraCount();
+      } else if (video) {
+        video.stop();
+      }
       applyCall({ ...latest, phase: 'connecting', cameraOn: !!cameraTrackRef.current });
       updatePreview();
       await loadIceConfig();
@@ -635,7 +723,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     } finally {
       acceptingRef.current = false;
     }
-  }, [applyCall, cleanup, createPeer, finishCall, loadIceConfig, notifyMedia, sendRtc, toast, updatePreview]);
+  }, [applyCall, cleanup, createPeer, finishCall, loadIceConfig, notifyMedia, refreshCameraCount, sendRtc, toast, updatePreview]);
 
   const declineCall = useCallback(() => {
     const cur = callRef.current;
@@ -681,7 +769,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     } else {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: VIDEO_CONSTRAINTS,
+          video: videoConstraints(facingModeRef.current),
           audio: false,
         });
         const latest = callRef.current;
@@ -690,6 +778,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
           return;
         }
         cameraTrackRef.current = prepareCameraTrack(stream.getVideoTracks()[0] || null);
+        void refreshCameraCount();
       } catch (err) {
         toast({ kind: 'error', title: mediaErrorMessage(err) });
         return;
@@ -706,20 +795,58 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     updatePreview();
     applyCall({ ...latest, cameraOn: !!cameraTrackRef.current });
     notifyMedia();
-  }, [applyCall, notifyMedia, toast, updatePreview]);
+  }, [applyCall, notifyMedia, refreshCameraCount, toast, updatePreview]);
+
+  const switchCamera = useCallback(async () => {
+    const cur = callRef.current;
+    if (!cur || !pcRef.current || !cameraTrackRef.current || switchingCameraRef.current) return;
+    switchingCameraRef.current = true;
+    const nextMode: FacingMode = facingModeRef.current === 'user' ? 'environment' : 'user';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints(nextMode),
+        audio: false,
+      });
+      const nextTrack = prepareCameraTrack(stream.getVideoTracks()[0] || null);
+      const latest = callRef.current;
+      if (!nextTrack || !latest || !pcRef.current || latest.callId !== cur.callId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const previous = cameraTrackRef.current;
+      facingModeRef.current = nextMode;
+      cameraTrackRef.current = nextTrack;
+      try { await videoSenderRef.current?.replaceTrack(nextTrack); } catch { /* ignore */ }
+      try { previous?.stop(); } catch { /* ignore */ }
+      await tuneVideoSender(videoSenderRef.current);
+      updatePreview();
+    } catch (err) {
+      const name = (err as { name?: string })?.name || '';
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+        toast({ kind: 'info', title: nextMode === 'environment' ? 'No rear camera available' : 'No front camera available' });
+      } else if (name !== 'NotAllowedError' && name !== 'PermissionDeniedError') {
+        toast({ kind: 'error', title: mediaErrorMessage(err) });
+      }
+    } finally {
+      switchingCameraRef.current = false;
+    }
+  }, [toast, updatePreview]);
 
   return {
     call,
     localPreview,
     remoteStream,
+    remoteTrackTick,
     localVideoRef,
     remoteVideoRef,
+    canSwitchCamera,
     startCall,
     acceptCall,
     declineCall,
     endCall,
     toggleMute,
     toggleCamera,
+    switchCamera,
   };
 }
 

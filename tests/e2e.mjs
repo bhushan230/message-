@@ -212,6 +212,17 @@ try {
       return !!stream && stream.getTracks().some((t) => t.kind === trackKind && t.readyState === 'live');
     }, kind, { timeout });
   }
+  async function waitForVideoPlaying(page, timeout = 10_000) {
+    await page.waitForFunction(() => {
+      const video = document.querySelector('.call-remote-video');
+      return !!video && !!video.srcObject && !video.paused && !video.ended
+        && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && video.currentTime > 0;
+    }, null, { timeout });
+    const before = await page.evaluate(() => document.querySelector('.call-remote-video')?.currentTime || 0);
+    await sleep(650);
+    const after = await page.evaluate(() => document.querySelector('.call-remote-video')?.currentTime || 0);
+    assert.ok(after > before + 0.15, `remote video must be advancing, not frozen: ${before.toFixed(2)} → ${after.toFixed(2)}`);
+  }
 
   // =========================================================================
   console.log('1. Signup, one-time invite, pairing');
@@ -500,8 +511,24 @@ try {
   await waitForRemoteTrack(pageA, 'video');
   await waitForRemoteTrack(pageB, 'video');
   await waitForRemoteTrack(pageA, 'audio');
-  await pageA.waitForSelector('.call-remote-video.is-visible', { timeout: 8000 });
-  await pageB.waitForSelector('.call-remote-video.is-visible', { timeout: 8000 });
+  await pageA.waitForSelector('.call-remote-stage.is-visible', { timeout: 8000 });
+  await pageB.waitForSelector('.call-remote-stage.is-visible', { timeout: 8000 });
+  await waitForVideoPlaying(pageA);
+  await waitForVideoPlaying(pageB);
+  const videoPlayback = await pageA.evaluate(() => {
+    const overlay = document.querySelector('.call-overlay');
+    const video = document.querySelector('.call-remote-video');
+    const v = video;
+    return {
+      zoomVar: overlay ? getComputedStyle(overlay).getPropertyValue('--call-zoom').trim() : '',
+      zoomScale: video ? new DOMMatrixReadOnly(getComputedStyle(video).transform).a : 0,
+      srcObjectStable: v ? v.srcObject instanceof MediaStream : false,
+    };
+  });
+  assert.equal(videoPlayback.zoomVar, '1.12', 'remote video starts with a slightly closer crop');
+  assert.ok(videoPlayback.zoomScale >= 1.1, `remote video is digitally zoomed closer: ${videoPlayback.zoomScale}`);
+  assert.equal(videoPlayback.srcObjectStable, true, 'remote video keeps one stable MediaStream');
+  check('remote video plays and advances on both devices (not frozen), default framing is slightly closer');
   const videoStill = await pageA.evaluate(() => {
     const overlay = document.querySelector('.call-overlay');
     const blob = document.querySelector('.call-blob--one');
@@ -557,7 +584,7 @@ try {
       vw: window.innerWidth,
       vh: window.innerHeight,
       overlay: getComputedStyle(document.querySelector('.call-overlay')).display,
-      remote: box('.call-remote-video.is-visible'),
+      remote: box('.call-remote-stage.is-visible'),
       pip: box('.call-pip'),
       controls: box('.call-controls'),
       icon: box('.call-ctrl-icon'),
@@ -588,12 +615,16 @@ try {
     return {
       vw: window.innerWidth,
       vh: window.innerHeight,
-      remote: box('.call-remote-video.is-visible'),
+      remote: box('.call-remote-stage.is-visible'),
       pip: box('.call-pip'),
       controls: box('.call-controls'),
       icon: box('.call-ctrl-icon'),
       endIcon: box('.call-ctrl--end .call-ctrl-icon'),
       mobileTitle: box('.call-mobile-title'),
+      zoomBtnVisible: (() => {
+        const b = document.querySelector('.call-zoom-btn');
+        return !!b && getComputedStyle(b).display !== 'none' && getComputedStyle(b).opacity !== '0';
+      })(),
       labelDisplay: label ? getComputedStyle(label).display : 'missing',
       topPillsDisplay: pills ? getComputedStyle(pills).display : 'missing',
     };
@@ -607,9 +638,39 @@ try {
   assert.equal(mobile.labelDisplay, 'none', 'mobile controls are icon-only');
   assert.notEqual(mobile.mobileTitle ? mobile.mobileTitle.display : 'missing', 'none', 'mobile name + timer overlay shown');
   assert.equal(mobile.topPillsDisplay, 'none', 'desktop top pills hidden on mobile');
+  assert.equal(mobile.zoomBtnVisible, true, 'zoom control is available over the mobile video');
+  await pageB.locator('.call-zoom-btn').click();
+  await sleep(120);
+  const mobileZoom = await pageB.evaluate(() => ({
+    cssVar: getComputedStyle(document.querySelector('.call-overlay')).getPropertyValue('--call-zoom').trim(),
+    label: document.querySelector('.call-zoom-btn')?.textContent?.trim() || '',
+  }));
+  assert.equal(mobileZoom.cssVar, '1.35', 'zoom button switches to the next closer crop');
+  assert.match(mobileZoom.label, /1\.35×/, 'zoom label reflects the current level');
   await pageB.setViewportSize({ width: 1440, height: 900 });
   await sleep(150);
-  check('mobile call layout matches WhatsApp: full-bleed video, top-right PiP, round bottom controls');
+  check('mobile call layout matches WhatsApp: full-bleed video, top-right PiP, round bottom controls, tap zoom');
+
+  // Camera off → partner's remote video hides; camera on → live playback resumes.
+  await pageA.locator('[aria-label="Turn camera off"]').click();
+  await pageB.waitForSelector('.call-remote-stage.is-visible', { state: 'detached', timeout: 6000 });
+  await pageA.waitForSelector('[aria-label="Turn camera on"]', { timeout: 4000 });
+  await pageA.locator('[aria-label="Turn camera on"]').click();
+  await pageB.waitForSelector('.call-remote-stage.is-visible', { timeout: 8000 });
+  await pageB.waitForFunction(() => {
+    const video = document.querySelector('.call-remote-video');
+    const track = video?.srcObject?.getVideoTracks?.()[0];
+    return !!video && !!track && track.readyState === 'live' && !track.muted
+      && !video.paused && video.readyState >= 2 && video.videoWidth > 0;
+  }, null, { timeout: 8000 });
+  await waitForVideoPlaying(pageB);
+  const localResumed = await pageA.evaluate(() => {
+    const video = document.querySelector('.call-local-video');
+    const track = video?.srcObject?.getVideoTracks?.()[0];
+    return !!video && !!track && track.readyState === 'live' && !video.paused;
+  });
+  assert.equal(localResumed, true, 'local preview resumes after turning the camera back on');
+  check('camera off/on hides and resumes live video on both sides');
 
   await pageA.locator('[aria-label="End call"]').click();
   await pageA.waitForSelector('.call-overlay', { state: 'detached', timeout: 6000 });
