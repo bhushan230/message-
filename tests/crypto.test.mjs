@@ -7,6 +7,7 @@
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AVATAR_IV_BYTES,
   KDF_ITERATIONS,
   PROTOCOL_VERSION,
   b64uDecode,
@@ -18,9 +19,11 @@ import {
   deriveCredentials,
   derivePairKey,
   encryptAttachment,
+  openAvatar,
   openMessage,
   openSignal,
   randomBytes,
+  sealAvatar,
   sealMessage,
   sealSignal,
   unlockWithPassword,
@@ -313,6 +316,50 @@ test('pair key is symmetric, separates identities, and seals ephemeral signals',
   const bad = { iv: sealed.iv, ct: sealed.ct.slice(0, -2) + (sealed.ct.endsWith('A') ? 'BB' : 'AA') };
   assert.equal(await openSignal(bKey, bad), null);
   assert.equal(await openSignal(bKey, { iv: 'not-base64!', ct: sealed.ct }), null);
+});
+
+test('profile photos are sealed with the pair key, opaque, and domain-separated', async () => {
+  const aKey = await derivePairKey(alice.identity, A_ID, B_ID, bob.encPub);
+  const bKey = await derivePairKey(bob.identity, B_ID, A_ID, alice.encPub);
+  const eKey = await derivePairKey(eve.identity, C_ID, B_ID, bob.encPub);
+
+  const photo = randomBytes(4096);
+  photo.set([0xff, 0xd8, 0xff, 0xe0], 0);
+  photo.set(utf8('EXIF-secret-location'), 64);
+
+  const sealed = await sealAvatar(aKey, photo);
+  assert.equal(sealed.length, AVATAR_IV_BYTES + photo.length + 16, '12-byte IV prefix + AES-GCM ciphertext/tag');
+  const body = Buffer.from(sealed.subarray(AVATAR_IV_BYTES));
+  assert.equal(body.subarray(0, 4).equals(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), false, 'no JPEG header in ciphertext');
+  assert.equal(body.includes(Buffer.from('EXIF-secret-location')), false, 'no plaintext metadata in ciphertext');
+
+  // Both partners derive the same key and can open it.
+  assert.deepEqual(await openAvatar(aKey, sealed), photo);
+  assert.deepEqual(await openAvatar(bKey, sealed), photo);
+
+  // Fresh IV every time.
+  const again = await sealAvatar(aKey, photo);
+  assert.notDeepEqual(again.subarray(0, AVATAR_IV_BYTES), sealed.subarray(0, AVATAR_IV_BYTES));
+  assert.notDeepEqual(again.subarray(AVATAR_IV_BYTES), sealed.subarray(AVATAR_IV_BYTES));
+
+  // Wrong key, tampering and truncation fail.
+  await assert.rejects(() => openAvatar(eKey, sealed), /DECRYPT_FAILED/);
+  const tampered = Uint8Array.from(sealed);
+  tampered[tampered.length - 1] ^= 0x01;
+  await assert.rejects(() => openAvatar(bKey, tampered), /DECRYPT_FAILED/);
+  await assert.rejects(() => openAvatar(aKey, sealed.subarray(0, AVATAR_IV_BYTES + 15)), /BAD_AVATAR/);
+
+  // Domain separation: avatar ciphertext is not a valid signal and vice versa.
+  assert.equal(await openSignal(aKey, {
+    iv: b64uEncode(sealed.subarray(0, AVATAR_IV_BYTES)),
+    ct: b64uEncode(sealed.subarray(AVATAR_IV_BYTES)),
+  }), null);
+  const signal = await sealSignal(aKey, { type: 'reaction' });
+  const packedSignal = new Uint8Array([
+    ...b64uDecode(signal.iv),
+    ...b64uDecode(signal.ct),
+  ]);
+  await assert.rejects(() => openAvatar(aKey, packedSignal), /DECRYPT_FAILED/);
 });
 
 test('safety number is symmetric, 12 groups of 5 digits, and key-bound', async () => {

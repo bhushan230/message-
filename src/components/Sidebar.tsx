@@ -2,14 +2,16 @@ import { useMemo } from 'react';
 import {
   ChevronRight, Clock3, Flame, KeyRound, LockKeyhole, LogOut, ShieldCheck, Users, X,
 } from 'lucide-react';
-import { avatarGradient, displayName, initialOf } from '../lib/format';
+import { avatarGradient, displayName } from '../lib/format';
 import type { Member, Room } from '../types';
+import { Avatar } from './Avatar';
 import { BrandMark, BrandWord } from './BrandMark';
 
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
   partner: Member;
+  partnerAvatarUrl: string | null;
   room: Room;
   online: boolean;
   connected: boolean;
@@ -25,6 +27,7 @@ export function Sidebar({
   open,
   onClose,
   partner,
+  partnerAvatarUrl,
   room,
   online,
   connected,
@@ -59,13 +62,9 @@ export function Sidebar({
 
       <div className="side-person">
         <div className="side-person-aura" aria-hidden="true" style={{ background: `radial-gradient(circle at 50% 40%, ${gradA}55, transparent 68%)` }} />
-        <span
-          className="avatar avatar--xl side-person-avatar"
-          style={{ background: `linear-gradient(140deg, ${gradA}, ${gradB})` }}
-        >
-          {initialOf(partner.username)}
+        <Avatar username={partner.username} src={partnerAvatarUrl} className="avatar--xl side-person-avatar">
           <span className={`presence-dot presence-dot--lg ${online && connected ? 'is-online' : ''}`} />
-        </span>
+        </Avatar>
         <h2 className="side-person-name">{displayName(partner.username)}</h2>
         <span className="side-person-handle">@{partner.username}</span>
         <span className={`side-person-status ${typing ? 'is-typing' : online && connected ? 'is-online' : ''}`}>
@@ -108,7 +107,7 @@ export function Sidebar({
           </li>
           <li>
             <span className="side-fact-icon side-fact-icon--ember"><Flame size={15} /></span>
-            <span className="side-fact-copy"><small>Burn on read</small><strong>3 seconds after blue ticks</strong></span>
+            <span className="side-fact-copy"><small>Burn on read</small><strong>10 seconds after blue ticks</strong></span>
           </li>
           <li>
             <span className="side-fact-icon side-fact-icon--iris"><KeyRound size={15} /></span>

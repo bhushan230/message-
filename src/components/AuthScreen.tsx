@@ -392,7 +392,7 @@ export function AuthScreen({ initialInvite, onAuthed }: AuthScreenProps) {
       <footer className="auth-foot">
         <span>Built for two. Designed to leave no trace.</span>
         <span className="auth-foot-dots" aria-hidden="true"><i /><i /><i /></span>
-        <span>Vanish-on-read · 3 second burn</span>
+        <span>Vanish-on-read · 10 second burn</span>
       </footer>
     </div>
   );

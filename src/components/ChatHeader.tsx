@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
 import { LockKeyhole, Menu, Phone, ShieldCheck, Video } from 'lucide-react';
-import { avatarGradient, displayName, initialOf } from '../lib/format';
+import { displayName } from '../lib/format';
 import type { Member } from '../types';
+import { Avatar } from './Avatar';
 
 interface ChatHeaderProps {
   partner: Member;
+  partnerAvatarUrl: string | null;
   online: boolean;
   connected: boolean;
   typing: boolean;
@@ -18,6 +19,7 @@ interface ChatHeaderProps {
 
 export function ChatHeader({
   partner,
+  partnerAvatarUrl,
   online,
   connected,
   typing,
@@ -28,8 +30,6 @@ export function ChatHeader({
   onVideoCall,
   onLock,
 }: ChatHeaderProps) {
-  const [gradA, gradB] = useMemo(() => avatarGradient(partner.username), [partner.username]);
-
   let status = secondsAgoLabel;
   let statusClass = 'is-offline';
   if (!connected) {
@@ -56,14 +56,14 @@ export function ChatHeader({
       </button>
 
       <div className="chat-person">
-        <span
-          className="avatar chat-person-avatar"
-          style={{ background: `linear-gradient(140deg, ${gradA}, ${gradB})` }}
-          aria-hidden="true"
+        <Avatar
+          username={partner.username}
+          src={partnerAvatarUrl}
+          className="chat-person-avatar"
+          decorative
         >
-          {initialOf(partner.username)}
           <span className={`presence-dot ${online && connected ? 'is-online' : ''}`} />
-        </span>
+        </Avatar>
         <div className="chat-person-copy">
           <strong className="chat-person-name">{displayName(partner.username)}</strong>
           <span className={`chat-person-status ${statusClass}`}>

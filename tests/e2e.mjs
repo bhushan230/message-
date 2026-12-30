@@ -2,12 +2,14 @@
  * Sotto end-to-end test — two real browser contexts talking through a real
  * relay server.
  *
- * Covers: signup + invite pairing, sent/delivered/read ticks, the 3-second
+ * Covers: signup + invite pairing, sent/delivered/read ticks, the 10-second
  * vanish with server-side purge (DB rows + attachment files), encrypted text,
- * GIF and image messages, reactions, the screenshot shield (clipboard wipe +
- * partner alert + read-receipt gating while shielded), audio/video/screen-share
- * calls, safety-number equality, vault lock + reload, lightbox auto-close and
- * room dissolution.
+ * GIF and image messages, expanded + custom reactions, the screenshot shield
+ * (clipboard wipe + partner alert + read-receipt gating while shielded),
+ * print/save/selection hardening, audio/video calls with screen sharing locked
+ * off and Meet/WhatsApp layouts, safety-number equality, encrypted profile
+ * photos (upload, decrypt, remove, persistence, purge), vault lock + reload,
+ * lightbox auto-close and room dissolution.
  *
  * Run with:  npm run test:e2e
  * Requires:  npm run build (dist/), Chrome/Chromium and playwright-core.
@@ -140,8 +142,6 @@ try {
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
       '--autoplay-policy=no-user-gesture-required',
-      '--auto-select-desktop-capture-source=Sotto',
-      '--enable-usermedia-screen-capturing',
     ],
   });
 
@@ -173,7 +173,7 @@ try {
   const noticeIds = (page) => page.locator('.vanish-notice').evaluateAll(
     (els) => els.map((el) => el.getAttribute('data-vanish-id')).filter(Boolean),
   );
-  async function waitForNewNotices(page, before, expected, timeout = 10_000) {
+  async function waitForNewNotices(page, before, expected, timeout = 16_000) {
     await page.waitForFunction(({ before: seen, expected: want }) => {
       const ids = [...document.querySelectorAll('.vanish-notice')]
         .map((el) => el.getAttribute('data-vanish-id'))
@@ -181,8 +181,14 @@ try {
       return ids.filter((id) => !seen.includes(id)).length >= want;
     }, { before, expected }, { timeout });
   }
-  async function waitForRowsGone(page, timeout = 9000) {
+  async function waitForRowsGone(page, timeout = 16_000) {
     await page.waitForFunction(() => document.querySelectorAll('.msg-row').length === 0, null, { timeout });
+  }
+  async function waitForAvatarImg(page, selector, timeout = 8000) {
+    await page.waitForFunction((sel) => {
+      const img = document.querySelector(sel);
+      return !!(img && img.complete && img.naturalWidth > 0);
+    }, selector, { timeout });
   }
   async function dismissToasts(page) {
     for (let i = 0; i < 8; i++) {
@@ -237,7 +243,7 @@ try {
   const inputB = pageB.locator('.composer-input');
 
   // =========================================================================
-  console.log('2. Ticks: sent → delivered → read → vanish everywhere after 3s');
+  console.log('2. Ticks: sent → delivered → read → vanish everywhere after 10s');
   // =========================================================================
   await blur(pageB);
   await pageB.waitForSelector('[data-testid="privacy-veil"]', { timeout: 2500 });
@@ -271,7 +277,7 @@ try {
   await waitForRowsGone(pageB);
   assertRoomClean('after text burn');
   assert.equal(await pageB.locator('.vanish-notice').count() >= 1, true);
-  check('message + row purged from both clients, DB and server state after 3s');
+  check('message + row purged from both clients, DB and server state after 10s');
 
   // =========================================================================
   console.log('3. Rich messages: encrypted text, GIF and image');
@@ -337,7 +343,7 @@ try {
   await waitForRowsGone(pageA);
   await waitForRowsGone(pageB);
   assertRoomClean('after rich-media burn');
-  check('all three rich messages and their attachment purged after 3s');
+  check('all three rich messages and their attachment purged after 10s');
 
   // =========================================================================
   console.log('4. Reactions');
@@ -358,10 +364,25 @@ try {
   await pageA.waitForSelector('.msg-row--them', { timeout: 5000 });
   await pageA.locator('.msg-row--them .msg-tool-btn').click();
   await pageA.waitForSelector('.reaction-picker', { timeout: 3000 });
+  const reactionCount = await pageA.locator('.reaction-grid button').count();
+  assert.ok(reactionCount >= 40, `expected an expanded reaction set, found ${reactionCount}`);
+  check(`reaction picker exposes ${reactionCount} preset reactions + custom emoji input`);
   await pageA.locator('.reaction-picker [aria-label="React with 🔥"]').click();
   await pageB.waitForSelector('.reaction-pill', { timeout: 4500 });
   assert.match(await pageB.locator('.reaction-pill').first().innerText(), /🔥/);
   check('encrypted reaction delivered to the sender as a pill on the bubble');
+
+  // Custom emoji beyond the presets
+  await pageA.locator('.msg-row--them .msg-tool-btn').click();
+  await pageA.waitForSelector('.reaction-picker', { timeout: 3000 });
+  await pageA.locator('.reaction-picker input[aria-label="React with any emoji"]').fill('🦄');
+  assert.equal(await pageA.locator('.reaction-custom button[type="submit"]').isEnabled(), true);
+  await pageA.locator('.reaction-custom button[type="submit"]').click();
+  await pageB.waitForFunction(() => {
+    const pill = document.querySelector('.reaction-pill');
+    return !!pill && (pill.textContent || '').includes('🦄');
+  }, null, { timeout: 4500 });
+  check('custom emoji reaction delivered over the encrypted pair channel');
 
   await waitForNewNotices(pageA, burn3A, 1);
   await waitForNewNotices(pageB, burn3B, 1);
@@ -408,13 +429,44 @@ try {
 
   await pageA.waitForSelector('[data-testid="screenshot-shield"]', { state: 'detached', timeout: 5000 });
   await pageB.waitForSelector('.msg-row--me .tick[data-tick="read"]', { timeout: 5000 });
-  await waitForRowsGone(pageA, 8000);
-  await waitForRowsGone(pageB, 8000);
+  await waitForRowsGone(pageA, 16_000);
+  await waitForRowsGone(pageB, 16_000);
   assertRoomClean('after shielded read burn');
   check('shield released → deferred read tick arrives → message burns');
 
+  // Print / save / selection hardening
+  await dismissToasts(pageA);
+  await pageA.keyboard.press('Control+p');
+  await pageA.waitForFunction(() => {
+    const host = document.querySelector('.toast-host');
+    return !!host && /Printing is disabled/i.test(host.textContent || '');
+  }, null, { timeout: 2500 });
+  await pageA.emulateMedia({ media: 'print' });
+  const printState = await pageA.evaluate(() => {
+    const root = document.getElementById('root');
+    return {
+      rootDisplay: root ? getComputedStyle(root).display : 'missing',
+      shellSelect: getComputedStyle(document.querySelector('.chat-shell')).userSelect,
+      selectionPrevented: (() => {
+        const target = document.querySelector('.chat-shell');
+        const ev = new Event('selectstart', { bubbles: true, cancelable: true });
+        target.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      })(),
+    };
+  });
+  assert.equal(printState.rootDisplay, 'none', 'app root hidden in print media');
+  assert.equal(printState.shellSelect, 'none', 'chat text selection disabled');
+  assert.equal(printState.selectionPrevented, true, 'selectstart blocked inside the chat shell');
+  await pageA.emulateMedia({ media: 'screen' });
+  // Chromium may fire `beforeprint` during print emulation, which raises the shield.
+  await pageA.waitForSelector('[data-testid="screenshot-shield"]', { state: 'detached', timeout: 6000 });
+  await dismissToasts(pageA);
+  await dismissToasts(pageB);
+  check('Ctrl+P blocked with toast; print media hides the app; selection is disabled');
+
   // =========================================================================
-  console.log('6. Calls: audio, video, screen share');
+  console.log('6. Calls: audio, video, Meet/WhatsApp layouts, screen sharing disabled');
   // =========================================================================
   await dismissToasts(pageA);
   await dismissToasts(pageB);
@@ -428,6 +480,7 @@ try {
   await pageB.waitForSelector('.call-overlay--active', { timeout: 15_000 });
   await waitForRemoteTrack(pageA, 'audio');
   await waitForRemoteTrack(pageB, 'audio');
+  assert.equal(await pageA.locator('[aria-label="Share screen"], [aria-label="Stop sharing screen"]').count(), 0, 'no screen-share control in call UI');
   assert.equal(await pageA.locator('.call-sharing-banner').count(), 0);
   check('audio call connected with live remote audio on both sides');
   await pageA.locator('[aria-label="End call"]').click();
@@ -437,7 +490,7 @@ try {
   await dismissToasts(pageA);
   await dismissToasts(pageB);
 
-  // Video call + screen share
+  // Video call
   await pageA.locator('[data-testid="call-video"]').click();
   await pageA.waitForSelector('.call-overlay--outgoing', { timeout: 8000 });
   await pageB.waitForSelector('.call-overlay--incoming', { timeout: 8000 });
@@ -447,6 +500,8 @@ try {
   await waitForRemoteTrack(pageA, 'video');
   await waitForRemoteTrack(pageB, 'video');
   await waitForRemoteTrack(pageA, 'audio');
+  await pageA.waitForSelector('.call-remote-video.is-visible', { timeout: 8000 });
+  await pageB.waitForSelector('.call-remote-video.is-visible', { timeout: 8000 });
   const videoStill = await pageA.evaluate(() => {
     const overlay = document.querySelector('.call-overlay');
     const blob = document.querySelector('.call-blob--one');
@@ -457,36 +512,97 @@ try {
   });
   assert.equal(videoStill.videoClass, true, 'video call overlay is flagged as video');
   assert.equal(videoStill.blobAnimation, 'none', 'video call backdrop stays still (no drifting animation)');
-  check('video call connected with live remote video + audio; screen stays still');
-
-  await pageA.locator('[aria-label="Share screen"]').click();
-  await pageA.waitForSelector('.call-sharing-banner', { timeout: 8000 });
-  const bannerText = (await pageA.locator('.call-sharing-banner').innerText()).replace(/\s+/g, ' ').trim();
-  assert.match(bannerText, /messages are shielded/i);
-  const box = await pageA.locator('.call-sharing-banner').boundingBox();
-  const vp = pageA.viewportSize();
-  assert.ok(
-    box && box.x >= 0 && box.x + box.width <= vp.width && Math.abs(box.x + box.width / 2 - vp.width / 2) < 2,
-    `sharing banner centred and inside viewport: ${JSON.stringify(box)}`,
+  const displayCapture = await pageA.evaluate(() =>
+    navigator.mediaDevices.getDisplayMedia({ video: true }).then(
+      () => 'allowed',
+      (err) => err?.name || String(err),
+    ),
   );
-  // Chat is shielded while sharing.
-  assert.equal(await pageA.locator('[data-testid="privacy-veil"]').count(), 1, 'soft shield mounted while sharing');
-  assert.match((await pageA.locator('[data-testid="privacy-veil"]').innerText()).replace(/\s+/g, ' '), /Screen sharing is on/i);
-  assert.equal((await pageA.locator('.call-pip-label').innerText()).trim(), 'Your screen');
-  await waitForRemoteTrack(pageB, 'video');
-  assert.equal(await pageB.locator('.call-sharing-banner').count(), 0, 'only the sharer sees the sharing banner');
-  check('screen share live, sharing banner shown, chat shielded under soft shield');
+  assert.equal(displayCapture, 'NotAllowedError', 'getDisplayMedia rejects screen capture');
+  assert.equal(await pageA.locator('[aria-label="Share screen"], [aria-label="Stop sharing screen"]').count(), 0, 'share controls are absent');
+  assert.equal(await pageA.locator('.call-sharing-banner').count(), 0, 'no sharing banner exists');
+  check('video call connected with live remote video + audio; screen stays still; screen sharing locked off');
 
-  await pageA.locator('[aria-label="Stop sharing screen"]').click();
-  await pageA.waitForSelector('.call-sharing-banner', { state: 'detached', timeout: 6000 });
-  await pageA.waitForSelector('[data-testid="privacy-veil"]', { state: 'detached', timeout: 3000 });
+  // Desktop layout (Google Meet style): framed remote video, bottom-right self PiP,
+  // centred pill with circular icon buttons and labels.
+  const boxScript = `
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, radius: cs.borderRadius, display: cs.display };
+    };
+  `;
+  const desktop = await pageA.evaluate(`(() => {
+    ${boxScript}
+    const label = document.querySelector('.call-ctrl-label');
+    const mobileTitle = document.querySelector('.call-mobile-title');
+    return {
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      overlay: getComputedStyle(document.querySelector('.call-overlay')).display,
+      remote: box('.call-remote-video.is-visible'),
+      pip: box('.call-pip'),
+      controls: box('.call-controls'),
+      icon: box('.call-ctrl-icon'),
+      labelDisplay: label ? getComputedStyle(label).display : 'missing',
+      mobileTitleDisplay: mobileTitle ? getComputedStyle(mobileTitle).display : 'missing',
+    };
+  })()`);
+  assert.equal(desktop.overlay, 'flex', 'call overlay is a flex column');
+  assert.ok(desktop.remote && desktop.remote.w > desktop.vw * 0.8 && desktop.remote.h > desktop.vh * 0.8, `remote video framed large: ${JSON.stringify(desktop.remote)}`);
+  assert.ok(desktop.remote.x >= 8 && desktop.remote.y >= 8 && desktop.remote.right <= desktop.vw - 8 && desktop.remote.bottom <= desktop.vh - 8, `remote frame inset from edges: ${JSON.stringify(desktop.remote)}`);
+  assert.ok(parseFloat(desktop.remote.radius) >= 16, `remote frame has rounded corners: ${desktop.remote.radius}`);
+  assert.ok(desktop.pip && desktop.pip.x > desktop.vw / 2 && desktop.pip.y > desktop.vh / 2, `self preview sits bottom-right: ${JSON.stringify(desktop.pip)}`);
+  assert.ok(desktop.controls && Math.abs(desktop.controls.x + desktop.controls.w / 2 - desktop.vw / 2) < 2, `controls centred: ${JSON.stringify(desktop.controls)}`);
+  assert.ok(desktop.controls.bottom <= desktop.vh && desktop.controls.y > desktop.vh / 2, 'controls pill anchored to the bottom');
+  assert.equal(desktop.icon.w, desktop.icon.h, 'desktop call button icon is circular');
+  assert.notEqual(desktop.labelDisplay, 'none', 'desktop call buttons show labels');
+  assert.equal(desktop.mobileTitleDisplay, 'none', 'mobile title hidden on desktop');
+  check('desktop call layout matches Meet: framed remote, bottom-right PiP, centred labelled pill');
+
+  // Mobile layout (WhatsApp style): full-bleed video, top-right portrait self PiP,
+  // contact name + timer at the top, round icon-only controls at the bottom.
+  await pageB.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
+  const mobile = await pageB.evaluate(`(() => {
+    ${boxScript}
+    const label = document.querySelector('.call-ctrl-label');
+    const pills = document.querySelector('.call-top-pills');
+    return {
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      remote: box('.call-remote-video.is-visible'),
+      pip: box('.call-pip'),
+      controls: box('.call-controls'),
+      icon: box('.call-ctrl-icon'),
+      endIcon: box('.call-ctrl--end .call-ctrl-icon'),
+      mobileTitle: box('.call-mobile-title'),
+      labelDisplay: label ? getComputedStyle(label).display : 'missing',
+      topPillsDisplay: pills ? getComputedStyle(pills).display : 'missing',
+    };
+  })()`);
+  assert.ok(mobile.remote && mobile.remote.x <= 1 && mobile.remote.y <= 1 && mobile.remote.right >= mobile.vw - 1 && mobile.remote.bottom >= mobile.vh - 1, `mobile remote video is full-bleed: ${JSON.stringify(mobile.remote)}`);
+  assert.ok(parseFloat(mobile.remote.radius) <= 1, `mobile remote video is edge-to-edge: ${mobile.remote.radius}`);
+  assert.ok(mobile.pip && mobile.pip.x > mobile.vw / 2 && mobile.pip.bottom < mobile.vh / 2 && mobile.pip.h > mobile.pip.w, `mobile self PiP is top-right portrait: ${JSON.stringify(mobile.pip)}`);
+  assert.ok(mobile.controls && Math.abs(mobile.controls.x + mobile.controls.w / 2 - mobile.vw / 2) < 2 && mobile.controls.bottom >= mobile.vh - 40, `mobile controls pinned to the bottom: ${JSON.stringify(mobile.controls)}`);
+  assert.equal(mobile.icon.w, mobile.icon.h, 'mobile control is a round icon');
+  assert.ok(mobile.endIcon.w > mobile.endIcon.h && parseFloat(mobile.endIcon.radius) >= 24, `mobile end call is a red pill: ${JSON.stringify(mobile.endIcon)}`);
+  assert.equal(mobile.labelDisplay, 'none', 'mobile controls are icon-only');
+  assert.notEqual(mobile.mobileTitle ? mobile.mobileTitle.display : 'missing', 'none', 'mobile name + timer overlay shown');
+  assert.equal(mobile.topPillsDisplay, 'none', 'desktop top pills hidden on mobile');
+  await pageB.setViewportSize({ width: 1440, height: 900 });
+  await sleep(150);
+  check('mobile call layout matches WhatsApp: full-bleed video, top-right PiP, round bottom controls');
+
   await pageA.locator('[aria-label="End call"]').click();
   await pageA.waitForSelector('.call-overlay', { state: 'detached', timeout: 6000 });
   await pageB.waitForSelector('.call-overlay', { state: 'detached', timeout: 6000 });
   await sleep(300);
   await dismissToasts(pageA);
   await dismissToasts(pageB);
-  check('stopping share lifts the shield; call ended cleanly');
+  check('video call ended cleanly');
 
   // =========================================================================
   console.log('7. Security Center + matching safety numbers');
@@ -510,6 +626,43 @@ try {
   assert.ok(numA.every((g) => /^\d{5}$/.test(g)));
   assert.deepEqual(numA, numB, 'both devices derive the same safety number');
   check(`safety numbers match on both devices (${numA.slice(0, 3).join(' ')} …)`);
+
+  // ---- Encrypted profile photo: upload, decrypt, remove, upload again ----
+  const avatarDir = path.join(relay.dataDir, 'avatars');
+  await pageA.locator('[data-testid="avatar-input"]').setInputFiles(FIXTURE);
+  await waitForAvatarImg(pageA, '[data-testid="ident-self"] .avatar img');
+  await waitForAvatarImg(pageB, '[data-testid="ident-partner"] .avatar img');
+  await waitForAvatarImg(pageB, '.chat-person-avatar img');
+  assert.match(await pageA.locator('.avatar-upload').innerText(), /Change photo/);
+  assert.equal(await pageA.locator('[data-testid="avatar-remove"]').count(), 1);
+  check('encrypted profile photo uploaded and decrypted on both devices');
+
+  const avatarUserId = db.prepare("SELECT id FROM users WHERE username = 'maya'").get().id;
+  const storedAvatarPath = path.join(avatarDir, avatarUserId);
+  assert.deepEqual(fs.readdirSync(avatarDir), [avatarUserId]);
+  const storedAvatar = fs.readFileSync(storedAvatarPath);
+  assert.equal(storedAvatar.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])), false, 'relay stores ciphertext, not a JPEG');
+  assert.equal(storedAvatar.includes(Buffer.from('Exif')), false, 'EXIF metadata never reaches the relay');
+  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 1);
+  check('relay stores only opaque ciphertext for the profile photo');
+
+  await dismissToasts(pageA);
+  await pageA.locator('[data-testid="avatar-remove"]').click();
+  await pageA.waitForSelector('[data-testid="ident-self"] .avatar img', { state: 'detached', timeout: 5000 });
+  await pageB.waitForSelector('[data-testid="ident-partner"] .avatar img', { state: 'detached', timeout: 5000 });
+  await pageB.waitForSelector('.chat-person-avatar img', { state: 'detached', timeout: 5000 });
+  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 0);
+  assert.deepEqual(fs.readdirSync(avatarDir), []);
+  assert.equal(await pageA.locator('[data-testid="avatar-remove"]').count(), 0);
+  assert.match(await pageA.locator('.avatar-upload').innerText(), /Add photo/);
+  check('removing the profile photo erases it for both partners');
+
+  await pageA.locator('[data-testid="avatar-input"]').setInputFiles(FIXTURE);
+  await waitForAvatarImg(pageA, '[data-testid="ident-self"] .avatar img');
+  await waitForAvatarImg(pageB, '.chat-person-avatar img');
+  await dismissToasts(pageA);
+  await dismissToasts(pageB);
+
   await pageA.locator('[data-testid="close-security"]').click();
   await pageB.locator('[data-testid="close-security"]').click();
   await pageA.waitForSelector('[data-testid="security-drawer"]', { state: 'detached', timeout: 3000 });
@@ -541,9 +694,15 @@ try {
   await pageA.waitForSelector('.chat-shell[data-loaded="true"]', { timeout: 20_000 });
   await pageA.waitForTimeout(500);
   assert.equal(await pageB.locator('.chat-shell[data-loaded="true"]').count(), 1);
+  check('reload requires re-unlocking with the password; chat restored afterwards');
+  await pageA.locator('[data-testid="open-security"]').click();
+  await pageA.waitForSelector('[data-testid="security-drawer"]', { timeout: 3000 });
+  await waitForAvatarImg(pageA, '[data-testid="ident-self"] .avatar img');
+  check('profile photo survives lock + reload and decrypts again after unlock');
+  await pageA.locator('[data-testid="close-security"]').click();
+  await pageA.waitForSelector('[data-testid="security-drawer"]', { state: 'detached', timeout: 3000 });
   await dismissToasts(pageA);
   await dismissToasts(pageB);
-  check('reload requires re-unlocking with the password; chat restored afterwards');
 
   // =========================================================================
   console.log('9. Image lightbox auto-closes when the message vanishes');
@@ -559,7 +718,7 @@ try {
   await pageB.waitForSelector('.msg-row--them .bubble--image img.is-loaded', { timeout: 6000 });
   await pageB.locator('.msg-row--them .bubble--image img').click();
   await pageB.waitForSelector('[data-testid="lightbox"]', { timeout: 2500 });
-  await pageB.waitForSelector('[data-testid="lightbox"]', { state: 'detached', timeout: 7000 });
+  await pageB.waitForSelector('[data-testid="lightbox"]', { state: 'detached', timeout: 16_000 });
   await waitForNewNotices(pageA, burn4A, 1);
   await waitForNewNotices(pageB, burn4B, 1);
   await waitForRowsGone(pageA);
@@ -596,8 +755,10 @@ try {
   assert.equal(countRows('SELECT COUNT(*) AS n FROM room_members'), 0);
   assert.equal(countRows('SELECT COUNT(*) AS n FROM messages'), 0);
   assert.equal(countRows('SELECT COUNT(*) AS n FROM blobs'), 0);
+  assert.equal(countRows('SELECT COUNT(*) AS n FROM avatars'), 0);
   assert.deepEqual(fs.readdirSync(relay.uploadsDir), []);
-  check('room dissolved on both sides; DB tables empty and uploads wiped');
+  assert.deepEqual(fs.readdirSync(path.join(relay.dataDir, 'avatars')), []);
+  check('room dissolved on both sides; DB tables empty, uploads and avatars wiped');
 
   assert.deepEqual(pageErrors, [], `uncaught page errors: ${pageErrors.join(' | ')}`);
   console.log(`\n✔ Sotto E2E passed${consoleErrors.length ? ` (console errors ignored: ${consoleErrors.length})` : ''}`);

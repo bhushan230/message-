@@ -2,7 +2,7 @@
  * Integration tests for the Sotto relay (server/index.js).
  *
  * Boots real server processes against throwaway data directories and exercises
- * HTTP auth, pairing, encrypted-envelope relay, sockets, ticks, the 3-second
+ * HTTP auth, pairing, encrypted-envelope relay, sockets, ticks, the 10-second
  * burn-with-purge guarantee, attachment caps and rate limits.
  */
 import test, { before, after } from 'node:test';
@@ -277,7 +277,8 @@ test('production shell sends strict CSP and hardening headers', async () => {
   const pp = res.headers.get('permissions-policy') || '';
   assert.match(pp, /camera=\(self\)/);
   assert.match(pp, /microphone=\(self\)/);
-  assert.match(pp, /display-capture=\(self\)/);
+  assert.match(pp, /display-capture=\(\)/);
+  assert.doesNotMatch(pp, /display-capture=\(self\)/, 'screen sharing is disabled by permissions policy');
   assert.match(pp, /geolocation=\(\)/);
 
   const csp = res.headers.get('content-security-policy') || '';
@@ -641,7 +642,7 @@ test('message endpoint rejects malformed or mismatched envelopes', async () => {
 // ---------------------------------------------------------------------------
 // 9. Ticks, vanishing, purge
 // ---------------------------------------------------------------------------
-test('sent → delivered → read → vanished after 3s, purging DB rows and attachment blobs', async () => {
+test('sent → delivered → read → vanished after 10s, purging DB rows and attachment blobs', async () => {
   // --- attachment upload/round-trip --------------------------------------
   const rawBlob = rand(4096);
   const up = await A.call('POST', '/api/blobs', {
@@ -726,8 +727,8 @@ test('sent → delivered → read → vanished after 3s, purging DB rows and att
   assert.deepEqual(await emitAck(socketB, 'message:delivered', { id }), { ok: true });
   assert.equal(await dupDelivered, null);
 
-  // Unread messages must NOT burn: still present after 3.3s.
-  await sleep(3300);
+  // Unread messages must NOT burn: still present after the full 10s window.
+  await sleep(10_400);
   assert.ok(dbMessage(id), 'unread message survives past the vanish window');
   assert.equal(fs.existsSync(path.join(srv.uploadsDir, blobId)), true);
   assert.equal((await B.call('GET', '/api/messages')).data.messages.length, 1);
@@ -735,13 +736,13 @@ test('sent → delivered → read → vanished after 3s, purging DB rows and att
   // --- read --------------------------------------------------------------
   const readA = waitFor(socketA, 'message:status', (s) => s.id === id && s.status === 'read');
   const readB = waitFor(socketB, 'message:status', (s) => s.id === id && s.status === 'read');
-  const vanishedA = waitFor(socketA, 'message:vanished', (m) => m.id === id, 9000);
-  const vanishedB = waitFor(socketB, 'message:vanished', (m) => m.id === id, 9000);
+  const vanishedA = waitFor(socketA, 'message:vanished', (m) => m.id === id, 15_000);
+  const vanishedB = waitFor(socketB, 'message:vanished', (m) => m.id === id, 15_000);
   const readIssuedAt = Date.now();
   const ackRead = await emitAck(socketB, 'message:read', { id });
   assert.equal(ackRead.ok, true);
   assert.ok(ackRead.readAt >= readIssuedAt - 50);
-  assert.equal(ackRead.vanishAt - ackRead.readAt, 3000);
+  assert.equal(ackRead.vanishAt - ackRead.readAt, 10_000);
   const [rA, rB] = await Promise.all([readA, readB]);
   assert.equal(rA.vanishAt, ackRead.vanishAt);
   assert.equal(rA.readAt, ackRead.readAt);
@@ -757,15 +758,15 @@ test('sent → delivered → read → vanished after 3s, purging DB rows and att
   assert.equal(row.status, 'read');
   assert.equal(row.vanish_at, ackRead.vanishAt);
 
-  // Still present mid-countdown, then gone everywhere shortly after 3s.
-  await sleep(1200);
-  assert.ok(dbMessage(id), 'message alive during 3s burn countdown');
+  // Still present mid-countdown, then gone everywhere shortly after 10s.
+  await sleep(2500);
+  assert.ok(dbMessage(id), 'message alive during 10s burn countdown');
   assert.equal(fs.existsSync(path.join(srv.uploadsDir, blobId)), true);
 
   const [vA, vB] = await Promise.all([vanishedA, vanishedB]);
   const elapsedAfterRead = Date.now() - ackRead.readAt;
-  assert.ok(elapsedAfterRead >= 2800, `vanished too early (${elapsedAfterRead}ms after read)`);
-  assert.ok(elapsedAfterRead < 5500, `vanished too late (${elapsedAfterRead}ms after read)`);
+  assert.ok(elapsedAfterRead >= 9800, `vanished too early (${elapsedAfterRead}ms after read)`);
+  assert.ok(elapsedAfterRead < 13_000, `vanished too late (${elapsedAfterRead}ms after read)`);
   assert.equal(vA.id, id);
   assert.equal(vB.id, id);
   assert.ok(vA.vanishedAt >= ackRead.vanishAt - 50);
@@ -793,8 +794,8 @@ test('sent → delivered → read → vanished after 3s, purging DB rows and att
   assert.deepEqual(await emitAck(socketA, 'message:delivered', { id: id2 }), { ok: true });
   const readA2 = waitFor(socketA, 'message:status', (s) => s.id === id2 && s.status === 'read');
   const readB2 = waitFor(socketB, 'message:status', (s) => s.id === id2 && s.status === 'read');
-  const vanA2 = waitFor(socketA, 'message:vanished', (m) => m.id === id2, 9000);
-  const vanB2 = waitFor(socketB, 'message:vanished', (m) => m.id === id2, 9000);
+  const vanA2 = waitFor(socketA, 'message:vanished', (m) => m.id === id2, 15_000);
+  const vanB2 = waitFor(socketB, 'message:vanished', (m) => m.id === id2, 15_000);
   const ack2 = await emitAck(socketA, 'message:read', { id: id2 });
   assert.equal(ack2.ok, true);
   await Promise.all([readA2, readB2]);
@@ -850,6 +851,104 @@ test('eph and rtc frames are relayed only to the partner, with socket rate limit
   await sleep(700);
   socketA.off('eph', count);
   assert.equal(received, 80, 'first 80 eph frames relayed, remainder throttled');
+});
+
+// ---------------------------------------------------------------------------
+// 10b. Encrypted profile photos
+// ---------------------------------------------------------------------------
+test('profile photos are room-scoped opaque ciphertext with metadata and live broadcasts', async () => {
+  const idA = reg.maya.id;
+  const idB = reg.theo.id;
+  const avatarDir = path.join(srv.dataDir, 'avatars');
+
+  // Validation: too small, wrong body shape, oversized, anonymous, unpaired.
+  const tiny = await A.call('PUT', '/api/profile/avatar', {
+    rawBody: Buffer.alloc(27, 3), headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(tiny.res.status, 400);
+  assert.equal(tiny.data.code, 'BAD_AVATAR');
+  const wrongType = await A.call('PUT', '/api/profile/avatar', { body: { data: 'nope' } });
+  assert.equal(wrongType.res.status, 400);
+  assert.equal(wrongType.data.code, 'BAD_AVATAR');
+  const tooBig = await A.call('PUT', '/api/profile/avatar', {
+    rawBody: Buffer.alloc(2 * 1024 * 1024 + 1, 4), headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(tooBig.res.status, 413);
+  assert.equal(tooBig.data.code, 'TOO_LARGE');
+  const anon = await A.raw('PUT', '/api/profile/avatar', {
+    rawBody: rand(64), headers: { 'Content-Type': 'application/octet-stream' }, cookie: '',
+  });
+  assert.equal(anon.res.status, 401);
+  const unpaired = await C.call('PUT', '/api/profile/avatar', {
+    rawBody: rand(64), headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(unpaired.res.status, 409);
+  assert.equal(unpaired.data.code, 'NO_ROOM');
+  assert.equal((await B.call('GET', `/api/members/${idA}/avatar`)).res.status, 404, 'no avatar yet');
+
+  // Upload: relay stores opaque bytes and broadcasts metadata to both members.
+  const avatar1 = Buffer.concat([rand(12), rand(180)]);
+  const updateB = waitFor(socketB, 'profile:update', (p) => p.userId === idA && p.avatar?.size === avatar1.length);
+  const put1 = await A.call('PUT', '/api/profile/avatar', {
+    rawBody: avatar1, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(put1.res.status, 200, put1.text);
+  assert.equal(put1.data.avatar.size, avatar1.length);
+  assert.equal(typeof put1.data.avatar.updatedAt, 'number');
+  const evB = await updateB;
+  assert.deepEqual(evB.avatar, put1.data.avatar);
+  assert.deepEqual(fs.readFileSync(path.join(avatarDir, idA)), avatar1);
+  assert.equal(fs.statSync(path.join(avatarDir, idA)).mode & 0o777, 0o600);
+
+  // Metadata appears in session/room payloads for both partners; no ciphertext or keys leak.
+  const meA = await A.call('GET', '/api/me');
+  const meB = await B.call('GET', '/api/me');
+  const memberAinA = meA.data.room.members.find((m) => m.id === idA);
+  const memberAinB = meB.data.room.members.find((m) => m.id === idA);
+  assert.deepEqual(memberAinA.avatar, put1.data.avatar);
+  assert.deepEqual(memberAinB.avatar, put1.data.avatar);
+  assert.equal(meB.data.room.members.find((m) => m.id === idB).avatar, null);
+
+  // Own and partner download return exact opaque bytes; other rooms and unpaired users are refused.
+  for (const api of [A, B]) {
+    const dl = await fetch(`${srv.url}/api/members/${idA}/avatar`, {
+      headers: { Cookie: api.cookie, 'X-Sotto-Client': 'web' },
+    });
+    assert.equal(dl.status, 200);
+    assert.equal(dl.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(dl.headers.get('cache-control'), 'no-store');
+    assert.equal(dl.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await dl.arrayBuffer()), avatar1);
+  }
+  const noRoomDl = await D.call('GET', `/api/members/${idA}/avatar`);
+  assert.equal(noRoomDl.res.status, 404, 'a member of another room cannot fetch this avatar');
+  assert.equal(noRoomDl.data.code, 'NOT_FOUND');
+  const unpairedDl = await C.call('GET', `/api/members/${idA}/avatar`);
+  assert.equal(unpairedDl.res.status, 409);
+  assert.equal((await B.call('GET', '/api/members/u_doesnotexist/avatar')).res.status, 404);
+  const anonDl = await fetch(`${srv.url}/api/members/${idA}/avatar`);
+  assert.equal(anonDl.status, 401);
+
+  // Replace: old ciphertext overwritten, metadata updates.
+  await sleep(5);
+  const avatar2 = Buffer.concat([rand(12), rand(320)]);
+  const put2 = await A.call('PUT', '/api/profile/avatar', {
+    rawBody: avatar2, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(put2.res.status, 200, put2.text);
+  assert.ok(put2.data.avatar.updatedAt > put1.data.avatar.updatedAt);
+  assert.deepEqual(fs.readdirSync(avatarDir), [idA], 'replacement leaves no temp files behind');
+  assert.deepEqual(fs.readFileSync(path.join(avatarDir, idA)), avatar2);
+
+  // Delete: row and file vanish, partner is notified, GET is 404.
+  const cleared = waitFor(socketB, 'profile:update', (p) => p.userId === idA && p.avatar === null);
+  const del = await A.call('DELETE', '/api/profile/avatar');
+  assert.equal(del.res.status, 204);
+  await cleared;
+  assert.equal((await B.call('GET', `/api/members/${idA}/avatar`)).res.status, 404);
+  assert.deepEqual(fs.readdirSync(avatarDir), []);
+  assert.equal(dbCount('SELECT COUNT(*) AS n FROM avatars WHERE user_id = ?', idA), 0);
+  assert.equal((await B.call('GET', '/api/me')).data.room.members.find((m) => m.id === idA).avatar, null);
 });
 
 // ---------------------------------------------------------------------------
@@ -920,7 +1019,16 @@ test('attachments are capped per room, orphaned blobs expire, and leaving dissol
   assert.equal(dbBlob(firstBlob), undefined);
   assert.equal(fs.readdirSync(srv.uploadsDir).length, 120);
 
-  // Leave: room, membership, blobs and files are all purged and both sides notified.
+  // Give D an encrypted avatar so dissolution can prove it is wiped too.
+  const avatarDir = path.join(srv.dataDir, 'avatars');
+  const dAvatar = Buffer.concat([rand(12), rand(48)]);
+  const dPut = await D.call('PUT', '/api/profile/avatar', {
+    rawBody: dAvatar, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.equal(dPut.res.status, 200, dPut.text);
+  assert.deepEqual(fs.readFileSync(path.join(avatarDir, reg.iris.id)), dAvatar);
+
+  // Leave: room, membership, blobs, avatars and files are all purged and both sides notified.
   const dissolvedD = waitFor(socketD, 'pair:dissolved', (p) => p.roomId === roomDE);
   const dissolvedE = waitFor(socketE, 'pair:dissolved', (p) => p.roomId === roomDE);
   const leave = await D.call('POST', '/api/pair/leave');
@@ -930,7 +1038,9 @@ test('attachments are capped per room, orphaned blobs expire, and leaving dissol
   assert.equal(db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomDE), undefined);
   assert.equal(dbCount('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?', roomDE), 0);
   assert.equal(dbCount('SELECT COUNT(*) AS n FROM blobs WHERE room_id = ?', roomDE), 0);
+  assert.equal(dbCount('SELECT COUNT(*) AS n FROM avatars WHERE user_id IN (?, ?)', reg.iris.id, reg.kai.id), 0);
   assert.deepEqual(fs.readdirSync(srv.uploadsDir), []);
+  assert.deepEqual(fs.readdirSync(avatarDir), []);
   assert.equal((await E.call('GET', '/api/room')).data.room, null);
   const afterLeave = await E.call('GET', '/api/messages');
   assert.equal(afterLeave.res.status, 409);

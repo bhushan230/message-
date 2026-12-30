@@ -1,18 +1,19 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
-  ArrowDown, EyeOff, Flame, LoaderCircle, LockKeyhole, MonitorUp, ShieldAlert, ShieldCheck, X,
+  ArrowDown, EyeOff, Flame, LoaderCircle, LockKeyhole, ShieldAlert, ShieldCheck, X,
 } from 'lucide-react';
-import { ApiError, api, fetchEncryptedBlob } from '../lib/api';
+import { ApiError, api, fetchEncryptedAvatar, fetchEncryptedBlob } from '../lib/api';
 import {
-  computeSafetyNumber, decryptAttachment, derivePairKey, encryptAttachment, openMessage, openSignal, sealMessage,
-  sealSignal, type Identity, type MediaPayload, type MessagePayload,
+  computeSafetyNumber, decryptAttachment, derivePairKey, encryptAttachment, openAvatar, openMessage, openSignal,
+  sealAvatar, sealMessage, sealSignal, type Identity, type MediaPayload, type MessagePayload,
 } from '../lib/crypto';
+import { avatarErrorMessage, processAvatarImage } from '../lib/avatar';
 import { dayKey, displayName, formatClock, formatDayLabel, formatLastSeen, uid } from '../lib/format';
 import { playMessagePop, playSendTick, playVanish } from '../lib/tones';
 import { useCall } from '../hooks/useCall';
 import type {
-  ChatMessage, ClientStatus, GifItem, Member, Room, ServerMessage, ServerStatus, SessionInfo, ToastFn,
+  AvatarMeta, ChatMessage, ClientStatus, GifItem, Member, Room, ServerMessage, ServerStatus, SessionInfo, ToastFn,
 } from '../types';
 import { CallOverlay } from './CallOverlay';
 import { ChatHeader } from './ChatHeader';
@@ -90,6 +91,11 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
   // ---- Core state ---------------------------------------------------------
   const [pairKey, setPairKey] = useState<CryptoKey | null>(null);
   const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
+  const [avatarMeta, setAvatarMeta] = useState<Record<string, AvatarMeta | null>>(
+    () => Object.fromEntries(room.members.map((m) => [m.id, m.avatar ?? null] as const)),
+  );
+  const [avatarUrls, setAvatarUrls] = useState<Record<string, string | null>>({});
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [gifs, setGifs] = useState<GifItem[] | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [notices, setNotices] = useState<VanishNotice[]>([]);
@@ -114,6 +120,7 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
   const socketRef = useRef<Socket | null>(null);
   const loadedRef = useRef(false);
   const objectUrlsRef = useRef<Map<string, string>>(new Map());
+  const avatarUrlsRef = useRef<Map<string, string>>(new Map());
   const mediaLoadingRef = useRef<Set<string>>(new Set());
   const ackedRef = useRef<Set<string>>(new Set());
   const readSentRef = useRef<Set<string>>(new Set());
@@ -143,6 +150,11 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
     setMessages(next);
   }, []);
 
+  const myAvatarMeta = avatarMeta[me.id] ?? null;
+  const partnerAvatarMeta = avatarMeta[partner.id] ?? null;
+  const myAvatarUrl = avatarUrls[me.id] ?? null;
+  const partnerAvatarUrl = avatarUrls[partner.id] ?? null;
+
   // ---- Pair key + safety number ------------------------------------------
   useEffect(() => {
     let cancelled = false;
@@ -165,6 +177,59 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       cancelled = true;
     };
   }, [identity, me, partner]);
+
+  // ---- Encrypted profile photos ------------------------------------------
+  useEffect(() => {
+    if (!pairKey) return undefined;
+    let cancelled = false;
+    let committed = false;
+    const created: string[] = [];
+    const targets: Array<{ id: string; meta: AvatarMeta | null }> = [
+      { id: me.id, meta: myAvatarMeta },
+      { id: partner.id, meta: partnerAvatarMeta },
+    ];
+
+    void (async () => {
+      const next: Record<string, string | null> = {};
+      const nextMap = new Map<string, string>();
+      for (const target of targets) {
+        if (cancelled) return;
+        if (!target.meta) {
+          next[target.id] = null;
+          continue;
+        }
+        try {
+          const packed = await fetchEncryptedAvatar(target.id);
+          if (cancelled) return;
+          const plain = await openAvatar(pairKey, packed);
+          if (cancelled) return;
+          const url = URL.createObjectURL(new Blob([plain as unknown as BlobPart], { type: 'image/jpeg' }));
+          created.push(url);
+          next[target.id] = url;
+          nextMap.set(target.id, url);
+        } catch {
+          if (cancelled) return;
+          next[target.id] = null;
+        }
+      }
+      if (cancelled) return;
+      committed = true;
+      for (const old of avatarUrlsRef.current.values()) {
+        try { URL.revokeObjectURL(old); } catch { /* ignore */ }
+      }
+      avatarUrlsRef.current = nextMap;
+      setAvatarUrls(next);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (!committed) {
+        for (const url of created) {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }
+      }
+    };
+  }, [pairKey, me.id, partner.id, myAvatarMeta, partnerAvatarMeta]);
 
   // ---- Local GIF library (served from our own origin) --------------------
   useEffect(() => {
@@ -465,6 +530,15 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       if (typeof seen === 'number' || seen === null) setPartnerLastSeen(seen ?? null);
     };
 
+    const onProfileUpdate = (data: { userId?: string; avatar?: { updatedAt?: number; size?: number } | null }) => {
+      if (!data || typeof data.userId !== 'string') return;
+      if (data.userId !== me.id && data.userId !== partner.id) return;
+      const meta = data.avatar && typeof data.avatar.updatedAt === 'number' && typeof data.avatar.size === 'number'
+        ? { updatedAt: data.avatar.updatedAt, size: data.avatar.size }
+        : null;
+      setAvatarMeta((prev) => ({ ...prev, [data.userId as string]: meta }));
+    };
+
     const onDissolved = () => {
       if (leavingRef.current) return;
       leavingRef.current = true;
@@ -483,6 +557,7 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
     s.on('message:status', onStatus);
     s.on('message:vanished', onVanished);
     s.on('presence:state', onPresence);
+    s.on('profile:update', onProfileUpdate);
     s.on('pair:dissolved', onDissolved);
     s.connect();
 
@@ -768,6 +843,53 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
     emitEphRef.current({ t: 'reaction', messageId: id, emoji: next ?? '' });
   }, [commitMessages]);
 
+  // ---- Profile photo upload / removal -------------------------------------
+  const handleAvatarFile = useCallback(async (file: File) => {
+    if (avatarBusy) return;
+    if (!pairKey) {
+      toast({ kind: 'warning', title: 'Encryption is still starting', detail: 'Try again in a moment.' });
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      const bytes = await processAvatarImage(file);
+      const sealed = await sealAvatar(pairKey, bytes);
+      const res = await api<{ avatar: AvatarMeta }>('/profile/avatar', { method: 'PUT', body: sealed });
+      setAvatarMeta((prev) => ({ ...prev, [me.id]: res.avatar }));
+      toast({
+        kind: 'success',
+        title: 'Profile photo updated',
+        detail: 'Sealed on your device — only your partner can see it.',
+      });
+    } catch (err) {
+      toast({
+        kind: 'error',
+        title: 'Could not update profile photo',
+        detail: err instanceof ApiError ? err.message : avatarErrorMessage(err),
+      });
+    } finally {
+      setAvatarBusy(false);
+    }
+  }, [avatarBusy, pairKey, me.id, toast]);
+
+  const handleAvatarRemove = useCallback(async () => {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      await api('/profile/avatar', { method: 'DELETE' });
+      setAvatarMeta((prev) => ({ ...prev, [me.id]: null }));
+      toast({ kind: 'success', title: 'Profile photo removed', detail: 'It was erased for both of you.' });
+    } catch (err) {
+      toast({
+        kind: 'error',
+        title: 'Could not remove profile photo',
+        detail: err instanceof ApiError ? err.message : 'Check your connection and try again.',
+      });
+    } finally {
+      setAvatarBusy(false);
+    }
+  }, [avatarBusy, me.id, toast]);
+
   // ---- Calls --------------------------------------------------------------
   const callApi = useCall({
     socket,
@@ -778,11 +900,10 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
     toast,
   });
   const activeCall = callApi.call;
-  const sharing = !!activeCall && activeCall.sharing;
-  const softShield = sharing || !hasFocus || !visible;
-  // While veiled (unfocused, hidden tab, screen sharing or screenshot shield) the
-  // message rows are not just covered — they are removed from the DOM entirely so
-  // no plaintext lingers behind the overlay.
+  const softShield = !hasFocus || !visible;
+  // While veiled (unfocused, hidden tab or screenshot shield) the message rows
+  // are not just covered — they are removed from the DOM entirely so no
+  // plaintext lingers behind the overlay.
   const veiled = manualShield || softShield;
 
   useEffect(() => {
@@ -846,6 +967,22 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
         if (e.code === 'Digit3' || e.code === 'Digit4' || e.code === 'Digit5' || e.code === 'KeyS') {
           e.preventDefault();
           triggerScreenshot();
+          return;
+        }
+      }
+      // Block browser print / save dialogs so plaintext cannot be printed or
+      // saved as a page. Menu-triggered printing is blanked by @media print.
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'p' || key === 's') {
+          e.preventDefault();
+          if (e.repeat) return;
+          toast({
+            kind: 'info',
+            title: key === 'p' ? 'Printing is disabled' : 'Saving is disabled',
+            detail: 'Messages stay inside Sotto so they can vanish without a trace.',
+          });
         }
       }
     };
@@ -855,13 +992,16 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
         triggerScreenshot();
       }
     };
+    const onBeforePrint = () => triggerScreenshot();
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('beforeprint', onBeforePrint);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('beforeprint', onBeforePrint);
     };
-  }, [triggerScreenshot]);
+  }, [triggerScreenshot, toast]);
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null, allowDrawer = false) => {
@@ -886,11 +1026,26 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       if (isEditable(e.target)) return;
       e.preventDefault();
     };
+    const onDragStart = (e: DragEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || typeof el.closest !== 'function') return;
+      if (el.closest('.chat-shell img, .chat-shell .bubble, .lightbox')) e.preventDefault();
+    };
+    const onSelectStart = (e: Event) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || typeof el.closest !== 'function') return;
+      if (el.closest('input, textarea, [contenteditable="true"], .security-drawer')) return;
+      if (el.closest('.chat-shell')) e.preventDefault();
+    };
     document.addEventListener('copy', onCopy);
     document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('dragstart', onDragStart);
+    document.addEventListener('selectstart', onSelectStart);
     return () => {
       document.removeEventListener('copy', onCopy);
       document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('dragstart', onDragStart);
+      document.removeEventListener('selectstart', onSelectStart);
     };
   }, [toast]);
 
@@ -935,6 +1090,10 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }
     }
     objectUrlsRef.current.clear();
+    for (const url of avatarUrlsRef.current.values()) {
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }
+    avatarUrlsRef.current.clear();
     for (const timer of fallbackTimersRef.current.values()) window.clearTimeout(timer);
     fallbackTimersRef.current.clear();
     for (const timer of noticeTimersRef.current) window.clearTimeout(timer);
@@ -1046,6 +1205,7 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         partner={partner}
+        partnerAvatarUrl={partnerAvatarUrl}
         room={room}
         online={partnerOnline}
         connected={connected}
@@ -1071,6 +1231,7 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       <main className="chat-main">
         <ChatHeader
           partner={partner}
+          partnerAvatarUrl={partnerAvatarUrl}
           online={partnerOnline}
           connected={connected}
           typing={partnerTyping}
@@ -1090,7 +1251,7 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
                 <div>
                   <strong>End-to-end encrypted · vanishes on read</strong>
                   <span>
-                    Messages, GIFs and images are sealed on your device. Each one dissolves 3 seconds after it&apos;s read —
+                    Messages, GIFs and images are sealed on your device. Each one dissolves 10 seconds after it&apos;s read —
                     here, there and on the server.
                   </span>
                 </div>
@@ -1173,17 +1334,13 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
       {!manualShield && softShield && (
         <div className="privacy-shield privacy-shield--soft" aria-hidden="true" data-testid="privacy-veil">
           <div className="shield-core shield-core--soft">
-            <span className="shield-emblem shield-emblem--soft">
-              {sharing ? <MonitorUp size={28} /> : <EyeOff size={28} />}
-            </span>
-            <span className="shield-eyebrow">{sharing ? 'Privacy shield' : 'Out of focus'}</span>
-            <h2>{sharing ? 'Screen sharing is on.' : 'Conversation hidden.'}</h2>
+            <span className="shield-emblem shield-emblem--soft"><EyeOff size={28} /></span>
+            <span className="shield-eyebrow">Out of focus</span>
+            <h2>Conversation hidden.</h2>
             <p>
-              {sharing
-                ? 'Messages stay covered while your screen is being shared.'
-                : !visible
-                  ? 'Sotto is in the background. Come back when you\u2019re ready to pick up where you left off.'
-                  : 'Click back into the window to bring your conversation back.'}
+              {!visible
+                ? 'Sotto is in the background. Come back when you\u2019re ready to pick up where you left off.'
+                : 'Click back into the window to bring your conversation back.'}
             </p>
           </div>
         </div>
@@ -1216,6 +1373,11 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         myUsername={myUsername}
+        myAvatarUrl={myAvatarUrl}
+        partnerAvatarUrl={partnerAvatarUrl}
+        avatarBusy={avatarBusy}
+        onAvatarFile={handleAvatarFile}
+        onAvatarRemove={handleAvatarRemove}
         partner={partner}
         room={room}
         safetyNumber={safetyNumber}
@@ -1227,7 +1389,13 @@ export function ChatShell({ session, identity, onLock, onSignOut, onRoomDissolve
         toast={toast}
       />
 
-      <CallOverlay callApi={callApi} partner={partner} meUsername={myUsername} />
+      <CallOverlay
+        callApi={callApi}
+        partner={partner}
+        meUsername={myUsername}
+        partnerAvatarUrl={partnerAvatarUrl}
+        myAvatarUrl={myAvatarUrl}
+      />
 
       {lightbox && !veiled && (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={lightbox.title} data-testid="lightbox">

@@ -1,15 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Check, Copy, EyeOff, Flame, KeyRound, LoaderCircle, LockKeyhole, LogOut, ShieldAlert, ShieldCheck, Unlink, X,
+  Camera, Check, Copy, EyeOff, Flame, KeyRound, LoaderCircle, LockKeyhole, LogOut, ShieldAlert, ShieldCheck, Trash2, Unlink, X,
 } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
-import { avatarGradient, displayName, initialOf } from '../lib/format';
+import { displayName } from '../lib/format';
 import type { Member, Room, ToastFn } from '../types';
+import { Avatar } from './Avatar';
 
 interface SecurityDrawerProps {
   open: boolean;
   onClose: () => void;
   myUsername: string;
+  myAvatarUrl: string | null;
+  partnerAvatarUrl: string | null;
+  avatarBusy: boolean;
+  onAvatarFile: (file: File) => void | Promise<void>;
+  onAvatarRemove: () => void | Promise<void>;
   partner: Member;
   room: Room;
   safetyNumber: string | null;
@@ -25,6 +31,11 @@ export function SecurityDrawer({
   open,
   onClose,
   myUsername,
+  myAvatarUrl,
+  partnerAvatarUrl,
+  avatarBusy,
+  onAvatarFile,
+  onAvatarRemove,
   partner,
   room,
   safetyNumber,
@@ -41,9 +52,13 @@ export function SecurityDrawer({
   const armedTimerRef = useRef<number | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  const [myA, myB] = useMemo(() => avatarGradient(myUsername), [myUsername]);
-  const [pA, pB] = useMemo(() => avatarGradient(partner.username), [partner.username]);
   const groups = safetyNumber ? safetyNumber.split(' ') : Array.from({ length: 12 }, () => null);
+
+  function handleAvatarInput(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void onAvatarFile(file);
+  }
 
   // Reset transient state whenever the drawer opens or closes.
   useEffect(() => {
@@ -171,20 +186,43 @@ export function SecurityDrawer({
           <section className="drawer-section">
             <span className="drawer-eyebrow">People in this room</span>
             <div className="ident-list">
-              <div className="ident-row">
-                <span className="avatar avatar--sm" style={{ background: `linear-gradient(140deg, ${myA}, ${myB})` }}>
-                  {initialOf(myUsername)}
-                </span>
+              <div className="ident-row ident-row--me" data-testid="ident-self">
+                <Avatar username={myUsername} src={myAvatarUrl} className="avatar--sm" />
                 <div className="ident-copy">
                   <strong>{displayName(myUsername)} <small>@{myUsername}</small></strong>
                   <span>You · this device</span>
                 </div>
                 <span className="ident-tag">You</span>
               </div>
-              <div className="ident-row">
-                <span className="avatar avatar--sm" style={{ background: `linear-gradient(140deg, ${pA}, ${pB})` }}>
-                  {initialOf(partner.username)}
-                </span>
+              <div className="avatar-controls">
+                <label className={`btn btn-ghost btn-sm avatar-upload ${avatarBusy ? 'is-busy' : ''}`}>
+                  {avatarBusy ? <LoaderCircle size={14} className="spin" /> : <Camera size={14} />}
+                  {myAvatarUrl ? 'Change photo' : 'Add photo'}
+                  <input
+                    type="file"
+                    className="sr-only"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    onChange={handleAvatarInput}
+                    disabled={avatarBusy}
+                    aria-label="Upload profile photo"
+                    data-testid="avatar-input"
+                  />
+                </label>
+                {myAvatarUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void onAvatarRemove()}
+                    disabled={avatarBusy}
+                    data-testid="avatar-remove"
+                  >
+                    <Trash2 size={14} /> Remove
+                  </button>
+                )}
+                <span className="avatar-hint">Encrypted end to end · only you two can see it</span>
+              </div>
+              <div className="ident-row ident-row--partner" data-testid="ident-partner">
+                <Avatar username={partner.username} src={partnerAvatarUrl} className="avatar--sm" />
                 <div className="ident-copy">
                   <strong>{displayName(partner.username)} <small>@{partner.username}</small></strong>
                   <span>{online ? 'Online now' : 'Offline'} · paired</span>
@@ -205,28 +243,35 @@ export function SecurityDrawer({
                 <span className="shield-list-icon"><LockKeyhole size={16} /></span>
                 <div>
                   <strong>End-to-end encryption</strong>
-                  <p>Every message, reaction GIF and image is sealed with AES-256-GCM on your device before it reaches the relay. Only you and {displayName(partner.username)} hold the keys.</p>
+                  <p>Every message, reaction GIF, image and profile photo is sealed with AES-256-GCM on your device before it reaches the relay. Only you and {displayName(partner.username)} hold the keys.</p>
                 </div>
               </li>
               <li>
                 <span className="shield-list-icon shield-list-icon--ember"><Flame size={16} /></span>
                 <div>
                   <strong>Vanish on read</strong>
-                  <p>Three seconds after the blue ticks appear, the message and any attachment are deleted from both devices and from the server. Nothing is kept for later.</p>
+                  <p>Ten seconds after the blue ticks appear, the message and any attachment are deleted from both devices and from the server. Nothing is kept for later.</p>
                 </div>
               </li>
               <li>
                 <span className="shield-list-icon shield-list-icon--iris"><EyeOff size={16} /></span>
                 <div>
                   <strong>Privacy shield</strong>
-                  <p>The conversation hides the moment Sotto loses focus or a tab goes to the background, and messages stay covered while either of you shares a screen.</p>
+                  <p>The conversation hides the moment Sotto loses focus or a tab goes to the background — message rows leave the DOM, not just the screen.</p>
                 </div>
               </li>
               <li>
                 <span className="shield-list-icon"><ShieldAlert size={16} /></span>
                 <div>
                   <strong>Screenshot deterrence</strong>
-                  <p>Capture shortcuts are intercepted, the chat blacks out, the clipboard is wiped and {displayName(partner.username)} is warned instantly.</p>
+                  <p>Capture shortcuts are intercepted, printing and saving are blocked, the chat blacks out, the clipboard is wiped and {displayName(partner.username)} is warned instantly. Copying, dragging and selecting messages is disabled.</p>
+                </div>
+              </li>
+              <li>
+                <span className="shield-list-icon"><ShieldAlert size={16} /></span>
+                <div>
+                  <strong>Screen sharing disabled</strong>
+                  <p>Screen capture is switched off at the relay (<code>display-capture=()</code>) and disabled in the app, so neither side can share a screen or window during a call.</p>
                 </div>
               </li>
             </ul>
@@ -255,7 +300,7 @@ export function SecurityDrawer({
           <section className="drawer-danger">
             <h3><Unlink size={16} /> Dissolve this room</h3>
             <p>
-              Erases every message and attachment for both of you, unpairs your accounts, and closes this room for good.
+              Erases every message, attachment and profile photo for both of you, unpairs your accounts, and closes this room for good.
               Either of you can do this. It cannot be undone.
             </p>
             <button

@@ -14,6 +14,11 @@ export interface SessionUser extends User {
   keyBundle: KeyBundle;
 }
 
+export interface AvatarMeta {
+  updatedAt: number;
+  size: number;
+}
+
 export interface Member {
   id: string;
   username: string;
@@ -21,6 +26,7 @@ export interface Member {
   sigPub: PublicJwk;
   joinedAt: number;
   lastSeen: number | null;
+  avatar: AvatarMeta | null;
 }
 
 export interface Room {

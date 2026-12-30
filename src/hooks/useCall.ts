@@ -15,7 +15,6 @@ export interface CallState {
   direction: 'incoming' | 'outgoing';
   muted: boolean;
   cameraOn: boolean;
-  sharing: boolean;
   remoteVideoOn: boolean;
   connectedAt: number | null;
 }
@@ -30,7 +29,6 @@ interface RtcPayload {
   description?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
   videoOn?: boolean;
-  screenOn?: boolean;
   reason?: string;
 }
 
@@ -54,14 +52,8 @@ function clearTimer(ref: MutableRefObject<number | null>) {
   }
 }
 
-function mediaErrorMessage(err: unknown, forScreen = false): string {
+function mediaErrorMessage(err: unknown): string {
   const name = (err as { name?: string })?.name || '';
-  if (forScreen) {
-    if (name === 'NotAllowedError' || name === 'AbortError') return 'Screen sharing was cancelled';
-    if (name === 'NotFoundError') return 'No screen is available to share';
-    if (name === 'NotReadableError') return 'The screen could not be captured right now';
-    return 'Could not start screen sharing';
-  }
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
     return 'Camera and microphone permission was denied';
   }
@@ -91,7 +83,6 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const audioTrackRef = useRef<MediaStreamTrack | null>(null);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
-  const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
@@ -156,7 +147,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   }, [socket, pairKey]);
 
   const updatePreview = useCallback(() => {
-    const active = screenTrackRef.current || cameraTrackRef.current;
+    const active = cameraTrackRef.current;
     setLocalPreview(active ? new MediaStream([active]) : null);
   }, []);
 
@@ -178,14 +169,13 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       try { pc.getSenders().forEach((s) => { try { void s.replaceTrack(null); } catch { /* ignore */ } }); } catch { /* ignore */ }
       try { pc.close(); } catch { /* ignore */ }
     }
-    for (const track of [audioTrackRef.current, cameraTrackRef.current, screenTrackRef.current]) {
+    for (const track of [audioTrackRef.current, cameraTrackRef.current]) {
       if (track) {
         try { track.onended = null; track.stop(); } catch { /* ignore */ }
       }
     }
     audioTrackRef.current = null;
     cameraTrackRef.current = null;
-    screenTrackRef.current = null;
     videoSenderRef.current = null;
     pendingCandidatesRef.current = [];
     makingOfferRef.current = false;
@@ -307,25 +297,9 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     void sendRtc({
       kind: 'media',
       callId: cur.callId,
-      videoOn: !!(cameraTrackRef.current || screenTrackRef.current),
-      screenOn: !!screenTrackRef.current,
+      videoOn: !!cameraTrackRef.current,
     });
   }, [sendRtc]);
-
-  const stopScreenShareInternal = useCallback(async () => {
-    const track = screenTrackRef.current;
-    if (!track) return;
-    screenTrackRef.current = null;
-    track.onended = null;
-    try { track.stop(); } catch { /* ignore */ }
-    try { await videoSenderRef.current?.replaceTrack(cameraTrackRef.current ?? null); } catch { /* ignore */ }
-    updatePreview();
-    const cur = callRef.current;
-    if (cur) {
-      applyCall({ ...cur, sharing: false, cameraOn: !!cameraTrackRef.current });
-      notifyMedia();
-    }
-  }, [applyCall, notifyMedia, updatePreview]);
 
   const handleDescription = useCallback(async (callId: string, description: RTCSessionDescriptionInit) => {
     const pc = pcRef.current;
@@ -344,7 +318,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       }
       await flushCandidates(pc);
       if (description.type === 'offer' && pcRef.current === pc) {
-        // Callee: wire local audio/camera/screen tracks into the transceivers
+        // Callee: wire local audio/camera tracks into the transceivers
         // created by the caller's offer before answering so both sides send.
         if (politeRef.current) {
           for (const tr of pc.getTransceivers()) {
@@ -355,7 +329,7 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
             } else if (kind === 'video') {
               tr.direction = 'sendrecv';
               if (!videoSenderRef.current) videoSenderRef.current = tr.sender;
-              const localVideo = screenTrackRef.current ?? cameraTrackRef.current ?? null;
+              const localVideo = cameraTrackRef.current ?? null;
               try { await tr.sender.replaceTrack(localVideo); } catch { /* ignore */ }
             }
           }
@@ -415,7 +389,6 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
           direction: 'incoming',
           muted: false,
           cameraOn: mode === 'video',
-          sharing: false,
           remoteVideoOn: mode === 'video',
           connectedAt: null,
         });
@@ -552,7 +525,6 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
         direction: 'outgoing',
         muted: false,
         cameraOn: !!cameraTrackRef.current,
-        sharing: false,
         remoteVideoOn: mode === 'video',
         connectedAt: null,
       });
@@ -668,10 +640,6 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
   const toggleCamera = useCallback(async () => {
     const cur = callRef.current;
     if (!cur || !pcRef.current) return;
-    if (screenTrackRef.current) {
-      toast({ kind: 'info', title: 'Stop sharing first', detail: 'Your camera returns when screen sharing ends.' });
-      return;
-    }
     if (cameraTrackRef.current) {
       try { cameraTrackRef.current.stop(); } catch { /* ignore */ }
       cameraTrackRef.current = null;
@@ -698,52 +666,11 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
       cameraTrackRef.current = null;
       return;
     }
-    try { await videoSenderRef.current?.replaceTrack(screenTrackRef.current ?? cameraTrackRef.current ?? null); } catch { /* ignore */ }
+    try { await videoSenderRef.current?.replaceTrack(cameraTrackRef.current ?? null); } catch { /* ignore */ }
     updatePreview();
     applyCall({ ...latest, cameraOn: !!cameraTrackRef.current });
     notifyMedia();
   }, [applyCall, notifyMedia, toast, updatePreview]);
-
-  const toggleScreenShare = useCallback(async () => {
-    const cur = callRef.current;
-    if (!cur || !pcRef.current) return;
-    if (screenTrackRef.current) {
-      await stopScreenShareInternal();
-      return;
-    }
-    if (!videoSenderRef.current) {
-      toast({ kind: 'info', title: 'Hang on a moment', detail: 'You can share your screen as soon as the call is ready.' });
-      return;
-    }
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast({ kind: 'warning', title: 'Screen sharing is not supported in this browser' });
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      const track = stream.getVideoTracks()[0];
-      const latest = callRef.current;
-      if (!track || !latest || latest.callId !== cur.callId || !videoSenderRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      screenTrackRef.current = track;
-      track.onended = () => {
-        const c = callRef.current;
-        if (c && screenTrackRef.current === track) void stopScreenShareInternal();
-      };
-      await videoSenderRef.current.replaceTrack(track);
-      updatePreview();
-      applyCall({ ...latest, sharing: true, cameraOn: !!cameraTrackRef.current });
-      notifyMedia();
-      toast({ kind: 'info', title: 'Screen sharing is live', detail: 'Messages stay shielded while you share.' });
-    } catch (err) {
-      const name = (err as Error)?.name;
-      if (name !== 'NotAllowedError' && name !== 'AbortError') {
-        toast({ kind: 'error', title: mediaErrorMessage(err, true) });
-      }
-    }
-  }, [applyCall, notifyMedia, stopScreenShareInternal, toast, updatePreview]);
 
   return {
     call,
@@ -757,7 +684,6 @@ export function useCall({ socket, pairKey, myUserId, partner, partnerOnline, toa
     endCall,
     toggleMute,
     toggleCamera,
-    toggleScreenShare,
   };
 }
 

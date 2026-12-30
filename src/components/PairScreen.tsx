@@ -183,7 +183,7 @@ export function PairScreen({ session, initialInvite, onRoomReady, onLock, onSign
             </li>
             <li>
               <span className="pair-step-icon"><ShieldCheck size={17} /></span>
-              <span><strong>Talk, then let it vanish</strong><small>Every message burns 3 seconds after it&apos;s read.</small></span>
+              <span><strong>Talk, then let it vanish</strong><small>Every message burns 10 seconds after it&apos;s read.</small></span>
             </li>
           </ol>
           <div className="pair-safety">

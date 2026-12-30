@@ -24,6 +24,7 @@ data/
 *.sqlite
 *.sqlite3
 uploads/
+avatars/
 
 # Test artifacts, logs and coverage
 tests/artifacts/

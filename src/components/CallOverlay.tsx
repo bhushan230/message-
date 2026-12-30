@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  LoaderCircle, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, ShieldCheck, Video, VideoOff,
+  LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCheck, Video, VideoOff,
 } from 'lucide-react';
-import { avatarGradient, displayName, formatDuration, initialOf } from '../lib/format';
+import { avatarGradient, displayName, formatDuration } from '../lib/format';
 import type { UseCallReturn } from '../hooks/useCall';
 import type { Member } from '../types';
+import { Avatar } from './Avatar';
 import { BrandMark } from './BrandMark';
 
 interface CallOverlayProps {
   callApi: UseCallReturn;
   partner: Member;
   meUsername: string;
+  partnerAvatarUrl: string | null;
+  myAvatarUrl: string | null;
 }
 
-export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) {
+export function CallOverlay({ callApi, partner, meUsername, partnerAvatarUrl, myAvatarUrl }: CallOverlayProps) {
   const { call, localPreview, remoteStream, localVideoRef, remoteVideoRef } = callApi;
   const [seconds, setSeconds] = useState(0);
   const [gradA, gradB] = useMemo(() => avatarGradient(partner.username), [partner.username]);
-  const [myGradA, myGradB] = useMemo(() => avatarGradient(meUsername), [meUsername]);
 
   useEffect(() => {
     if (!call?.connectedAt) {
@@ -38,7 +40,7 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
     if (remoteStream) void el.play().catch(() => undefined);
   }, [remoteStream, call?.remoteVideoOn, call?.phase, remoteVideoRef]);
 
-  // Local camera / screen preview.
+  // Local camera preview.
   useEffect(() => {
     const el = localVideoRef.current;
     if (!el) return;
@@ -95,6 +97,12 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
           <span className="brand-word-name">sotto</span>
         </div>
         {active && (
+          <div className="call-mobile-title" aria-hidden="true">
+            <strong>{partnerName}</strong>
+            <span><ShieldCheck size={11} /> {formatDuration(seconds)}</span>
+          </div>
+        )}
+        {active && (
           <div className="call-top-pills">
             <span className="call-pill"><ShieldCheck size={13} /> End-to-end encrypted media</span>
             <span className="call-timer">{formatDuration(seconds)}</span>
@@ -108,9 +116,7 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
             <span className="call-ripple call-ripple--1" />
             <span className="call-ripple call-ripple--2" />
             <span className="call-ripple call-ripple--3" />
-            <div className="avatar call-avatar" style={{ background: `linear-gradient(140deg, ${gradA}, ${gradB})` }}>
-              {initialOf(partner.username)}
-            </div>
+            <Avatar username={partner.username} src={partnerAvatarUrl} className="call-avatar" decorative />
             {phase === 'connecting' && <span className="call-connecting-spinner"><LoaderCircle size={26} className="spin" /></span>}
           </div>
           <div className="call-eyebrow">
@@ -158,9 +164,7 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
           {!showRemoteVideo && (
             <div className="call-audio-stage">
               <div className="call-audio-orb" style={{ background: `radial-gradient(circle at 35% 30%, ${gradA}, ${gradB})` }}>
-                <div className="avatar call-avatar call-avatar--inner" style={{ background: `linear-gradient(140deg, ${gradA}, ${gradB})` }}>
-                  {initialOf(partner.username)}
-                </div>
+                <Avatar username={partner.username} src={partnerAvatarUrl} className="call-avatar call-avatar--inner" decorative />
                 <span className="call-wave call-wave--1" />
                 <span className="call-wave call-wave--2" />
                 <span className="call-wave call-wave--3" />
@@ -178,30 +182,22 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
           {showRemoteVideo && (
             <div className="call-remote-meta">
               <strong>{partnerName}</strong>
-              <span>{call.remoteVideoOn ? 'Camera or screen' : 'Voice'} · {formatDuration(seconds)}</span>
+              <span>{call.remoteVideoOn ? 'Camera' : 'Voice'} · {formatDuration(seconds)}</span>
             </div>
           )}
 
-          {call.sharing && (
-            <div className="call-sharing-banner">
-              <MonitorUp size={15} /> <span>You&apos;re sharing your screen — messages are shielded</span>
-            </div>
-          )}
-
-          <div className={`call-pip ${call.sharing ? 'call-pip--sharing' : ''} ${localPreview ? 'is-on' : ''}`}>
+          <div className={`call-pip ${localPreview ? 'is-on' : ''} ${call.mode === 'audio' && !call.cameraOn ? 'call-pip--idle' : ''}`}>
             <video
               ref={localVideoRef}
-              className={`call-local-video ${call.sharing ? 'is-sharing' : ''}`}
+              className="call-local-video"
               autoPlay
               playsInline
               muted
             />
             {!localPreview && (
-              <div className="avatar call-pip-avatar" style={{ background: `linear-gradient(140deg, ${myGradA}, ${myGradB})` }}>
-                {initialOf(meUsername)}
-              </div>
+              <Avatar username={meUsername} src={myAvatarUrl} className="call-pip-avatar" decorative />
             )}
-            <span className="call-pip-label">{call.sharing ? 'Your screen' : call.cameraOn ? 'You' : 'You · camera off'}</span>
+            <span className="call-pip-label">{call.cameraOn ? 'You' : 'You · camera off'}</span>
           </div>
 
           <div className="call-controls" role="group" aria-label="Call controls">
@@ -212,32 +208,27 @@ export function CallOverlay({ callApi, partner, meUsername }: CallOverlayProps) 
               aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'}
               title={call.muted ? 'Unmute' : 'Mute'}
             >
-              {call.muted ? <MicOff size={21} /> : <Mic size={21} />}
-              <span>{call.muted ? 'Unmute' : 'Mute'}</span>
+              <span className="call-ctrl-icon">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
+              <span className="call-ctrl-label">{call.muted ? 'Unmute' : 'Mute'}</span>
             </button>
             <button
-              className={`call-ctrl ${call.cameraOn && !call.sharing ? 'is-on' : ''}`}
+              className={`call-ctrl ${call.cameraOn ? 'is-on' : ''}`}
               onClick={() => void callApi.toggleCamera()}
               aria-pressed={call.cameraOn}
               aria-label={call.cameraOn ? 'Turn camera off' : 'Turn camera on'}
               title={call.cameraOn ? 'Camera off' : 'Camera on'}
             >
-              {call.cameraOn && !call.sharing ? <Video size={21} /> : <VideoOff size={21} />}
-              <span>{call.cameraOn || call.sharing ? 'Camera off' : 'Camera on'}</span>
+              <span className="call-ctrl-icon">{call.cameraOn ? <Video size={20} /> : <VideoOff size={20} />}</span>
+              <span className="call-ctrl-label">{call.cameraOn ? 'Camera off' : 'Camera on'}</span>
             </button>
             <button
-              className={`call-ctrl ${call.sharing ? 'is-on' : ''}`}
-              onClick={() => void callApi.toggleScreenShare()}
-              aria-pressed={call.sharing}
-              aria-label={call.sharing ? 'Stop sharing screen' : 'Share screen'}
-              title={call.sharing ? 'Stop sharing' : 'Share screen'}
+              className="call-ctrl call-ctrl--end"
+              onClick={callApi.endCall}
+              aria-label="End call"
+              title="End call"
             >
-              {call.sharing ? <MonitorOff size={21} /> : <MonitorUp size={21} />}
-              <span>{call.sharing ? 'Stop share' : 'Share'}</span>
-            </button>
-            <button className="call-ctrl call-ctrl--end" onClick={callApi.endCall} aria-label="End call" title="End call">
-              <PhoneOff size={22} />
-              <span>End</span>
+              <span className="call-ctrl-icon"><PhoneOff size={21} /></span>
+              <span className="call-ctrl-label">End</span>
             </button>
           </div>
         </>

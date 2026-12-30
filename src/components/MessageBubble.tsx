@@ -1,11 +1,31 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   AlertCircle, Check, CheckCheck, Clock3, Flame, ImageOff, LoaderCircle, SmilePlus, X,
 } from 'lucide-react';
 import type { ChatMessage, ClientStatus, MessagePayload } from '../types';
 import { formatClock } from '../lib/format';
 
-const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👍', '🙏', '🥰'];
+const QUICK_REACTIONS = [
+  '❤️', '😂', '😮', '😢', '🔥', '👍', '👎', '🙏',
+  '🥰', '😍', '😡', '🎉', '👏', '💯', '🤔', '😭',
+  '😅', '🥳', '😎', '🤯', '😱', '🫶', '💔', '✨',
+  '💪', '👌', '🙌', '🤝', '🍕', '☕', '🌙', '⭐',
+  '😘', '🤗', '🤩', '😴', '🤣', '😇', '🥺', '😤',
+  '💀', '🤡', '👀', '🧠', '💚', '💙', '💜', '🧡',
+  '😻', '🌸', '⚡', '🏆', '🎯', '🚀', '🍻', '🥂',
+];
+
+const EMOJI_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f)+$/u;
+
+function cleanEmoji(raw: string): string | null {
+  const value = raw.replace(/\s+/g, '');
+  if (!value || value.length > 16) return null;
+  try {
+    return EMOJI_RE.test(value) && /\p{Extended_Pictographic}/u.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 function Ticks({ status }: { status: ClientStatus }) {
   if (status === 'sending') {
@@ -42,6 +62,8 @@ interface MessageBubbleProps {
 
 export function MessageBubble({ message, isMine, onReact, onOpenMedia }: MessageBubbleProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerBelow, setPickerBelow] = useState(false);
+  const [customEmoji, setCustomEmoji] = useState('');
   const [remaining, setRemaining] = useState<number | null>(null);
   const [loadedMedia, setLoadedMedia] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
@@ -60,6 +82,26 @@ export function MessageBubble({ message, isMine, onReact, onOpenMedia }: Message
     const timer = window.setInterval(update, 100);
     return () => window.clearInterval(timer);
   }, [burning, message.vanishAt, vanishing]);
+
+  useLayoutEffect(() => {
+    if (!pickerOpen) {
+      setPickerBelow(false);
+      return;
+    }
+    const tools = toolsRef.current;
+    const picker = tools?.querySelector<HTMLElement>('.reaction-picker');
+    if (!tools || !picker) return;
+    const place = () => {
+      const toolsRect = tools.getBoundingClientRect();
+      const pickerRect = picker.getBoundingClientRect();
+      const header = document.querySelector<HTMLElement>('.chat-header');
+      const topLimit = (header?.getBoundingClientRect().bottom ?? 0) + 8;
+      setPickerBelow(pickerRect.top < topLimit && toolsRect.bottom + 8 + pickerRect.height <= window.innerHeight);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [pickerOpen]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -83,7 +125,20 @@ export function MessageBubble({ message, isMine, onReact, onOpenMedia }: Message
   if (myReaction) reactions.push({ emoji: myReaction, count: peerReaction === myReaction ? 2 : 1, mine: true });
   if (peerReaction && peerReaction !== myReaction) reactions.push({ emoji: peerReaction, count: 1, mine: false });
 
-  const burnMs = message.readAt && message.vanishAt ? Math.max(400, message.vanishAt - message.readAt) : 3000;
+  const burnMs = message.readAt && message.vanishAt ? Math.max(400, message.vanishAt - message.readAt) : 10_000;
+
+  function closePicker() {
+    setPickerOpen(false);
+    setCustomEmoji('');
+  }
+
+  function submitCustomEmoji(e: FormEvent) {
+    e.preventDefault();
+    const emoji = cleanEmoji(customEmoji);
+    if (!emoji) return;
+    onReact(message.id, emoji);
+    closePicker();
+  }
 
   return (
     <div
@@ -187,10 +242,10 @@ export function MessageBubble({ message, isMine, onReact, onOpenMedia }: Message
             <SmilePlus size={16} />
           </button>
           {pickerOpen && (
-            <div className={`reaction-picker ${isMine ? 'reaction-picker--me' : ''}`} role="dialog" aria-label="Pick a reaction">
+            <div className={`reaction-picker ${isMine ? 'reaction-picker--me' : ''} ${pickerBelow ? 'reaction-picker--below' : ''}`} role="dialog" aria-label="Pick a reaction">
               <div className="reaction-picker-head">
                 <span>React</span>
-                <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close reactions"><X size={13} /></button>
+                <button type="button" onClick={closePicker} aria-label="Close reactions"><X size={13} /></button>
               </div>
               <div className="reaction-grid">
                 {QUICK_REACTIONS.map((emoji) => (
@@ -200,7 +255,7 @@ export function MessageBubble({ message, isMine, onReact, onOpenMedia }: Message
                     className={myReaction === emoji ? 'is-active' : ''}
                     onClick={() => {
                       onReact(message.id, emoji);
-                      setPickerOpen(false);
+                      closePicker();
                     }}
                     aria-label={`React with ${emoji}`}
                   >
@@ -208,11 +263,23 @@ export function MessageBubble({ message, isMine, onReact, onOpenMedia }: Message
                   </button>
                 ))}
               </div>
+              <form className="reaction-custom" onSubmit={submitCustomEmoji}>
+                <input
+                  value={customEmoji}
+                  onChange={(e) => setCustomEmoji(e.target.value)}
+                  placeholder="Any emoji…"
+                  aria-label="React with any emoji"
+                  maxLength={16}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="submit" disabled={!cleanEmoji(customEmoji)}>React</button>
+              </form>
               {myReaction && (
                 <button
                   type="button"
                   className="reaction-remove"
-                  onClick={() => { onReact(message.id, ''); setPickerOpen(false); }}
+                  onClick={() => { onReact(message.id, ''); closePicker(); }}
                 >
                   Remove my reaction
                 </button>

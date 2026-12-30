@@ -61,6 +61,19 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return (await res.json()) as T;
 }
 
+export async function fetchEncryptedAvatar(userId: string): Promise<ArrayBuffer> {
+  const res = await fetch(`/api/members/${encodeURIComponent(userId)}/avatar`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'X-Sotto-Client': 'web' },
+  });
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new CustomEvent('sotto:unauthorized'));
+    throw new ApiError(res.status, 'AVATAR_FAILED', 'Profile photo is unavailable.');
+  }
+  return res.arrayBuffer();
+}
+
 export async function fetchEncryptedBlob(blobId: string): Promise<ArrayBuffer> {
   const res = await fetch(`/api/blobs/${encodeURIComponent(blobId)}`, {
     credentials: 'same-origin',

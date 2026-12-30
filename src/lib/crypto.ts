@@ -497,6 +497,42 @@ export async function decryptAttachment(ciphertext: ArrayBuffer, keyB64: string,
 }
 
 // ---------------------------------------------------------------------------
+// Encrypted profile photo (sealed with the pairwise key, opaque to the relay)
+// ---------------------------------------------------------------------------
+const AVATAR_AAD = utf8('sotto/v1/avatar');
+export const AVATAR_IV_BYTES = 12;
+
+export async function sealAvatar(pairKey: CryptoKey, bytes: Uint8Array): Promise<Uint8Array> {
+  const iv = randomBytes(AVATAR_IV_BYTES);
+  const ct = await subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: AVATAR_AAD },
+    pairKey,
+    bytes as BufferSource,
+  );
+  const out = new Uint8Array(AVATAR_IV_BYTES + ct.byteLength);
+  out.set(iv, 0);
+  out.set(new Uint8Array(ct), AVATAR_IV_BYTES);
+  return out;
+}
+
+export async function openAvatar(pairKey: CryptoKey, payload: ArrayBuffer | Uint8Array): Promise<Bytes> {
+  const all = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+  if (all.byteLength < AVATAR_IV_BYTES + 16) throw new Error('BAD_AVATAR');
+  try {
+    const iv = all.subarray(0, AVATAR_IV_BYTES);
+    const ct = all.subarray(AVATAR_IV_BYTES);
+    const pt = await subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource, additionalData: AVATAR_AAD },
+      pairKey,
+      ct as BufferSource,
+    );
+    return new Uint8Array(pt);
+  } catch {
+    throw new Error('DECRYPT_FAILED');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Pairwise signal key (call signaling, typing, reactions, screenshots)
 // ---------------------------------------------------------------------------
 export async function derivePairKey(

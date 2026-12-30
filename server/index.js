@@ -5,9 +5,9 @@
  *   - usernames and scrypt-hashed login verifiers (never passwords)
  *   - password-wrapped private key bundles (it cannot decrypt them)
  *   - opaque, signed ciphertext envelopes
- *   - opaque encrypted attachments
+ *   - opaque encrypted attachments and profile photos
  *
- * It deletes every message (and its attachment) 3 seconds after the recipient
+ * It deletes every message (and its attachment) 10 seconds after the recipient
  * reads it, and broadcasts the deletion to both devices.
  */
 import express from 'express';
@@ -29,16 +29,20 @@ try {
 }
 const DATA_DIR = process.env.SOTTO_DATA || path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const AVATAR_DIR = path.join(DATA_DIR, 'avatars');
 const DIST_DIR = path.join(ROOT, 'dist');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(AVATAR_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 8787);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const SECURE_COOKIE = process.env.SOTTO_SECURE_COOKIE === '1';
-const VANISH_MS = 3000;
+const VANISH_MS = 10_000;
 const INVITE_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const MIN_AVATAR_BYTES = 28; // 12-byte IV + 16-byte GCM tag
 const MAX_MESSAGES_PER_ROOM = 500;
 const MAX_BLOBS_PER_ROOM = 120;
 const COOKIE_NAME = 'sotto_session';
@@ -120,6 +124,12 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS avatars (
+    user_id TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   CREATE INDEX IF NOT EXISTS idx_members_user ON room_members(user_id);
   CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, created_at);
@@ -153,8 +163,10 @@ const q = {
   deleteRoom: db.prepare('DELETE FROM rooms WHERE id = ?'),
   insertMember: db.prepare('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)'),
   memberByUser: db.prepare('SELECT * FROM room_members WHERE user_id = ?'),
-  membersByRoom: db.prepare(`SELECT u.id, u.username, u.enc_pub, u.sig_pub, u.last_seen, rm.joined_at
+  membersByRoom: db.prepare(`SELECT u.id, u.username, u.enc_pub, u.sig_pub, u.last_seen, rm.joined_at,
+      a.size AS avatar_size, a.updated_at AS avatar_updated_at
     FROM room_members rm JOIN users u ON u.id = rm.user_id
+    LEFT JOIN avatars a ON a.user_id = u.id
     WHERE rm.room_id = ? ORDER BY rm.joined_at ASC, u.username ASC`),
   deleteMembersByRoom: db.prepare('DELETE FROM room_members WHERE room_id = ?'),
 
@@ -180,6 +192,11 @@ const q = {
   countBlobsByRoom: db.prepare('SELECT COUNT(*) AS n FROM blobs WHERE room_id = ?'),
   orphanBlobs: db.prepare('SELECT id FROM blobs WHERE message_id IS NULL AND created_at < ?'),
   deleteBlob: db.prepare('DELETE FROM blobs WHERE id = ?'),
+
+  avatarByUser: db.prepare('SELECT * FROM avatars WHERE user_id = ?'),
+  upsertAvatar: db.prepare(`INSERT INTO avatars (user_id, size, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET size = excluded.size, updated_at = excluded.updated_at`),
+  deleteAvatar: db.prepare('DELETE FROM avatars WHERE user_id = ?'),
 };
 
 // A stable process secret used only to make unknown-user auth params
@@ -262,6 +279,11 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // Serialization helpers
 // ---------------------------------------------------------------------------
+function avatarMetaFor(userId) {
+  const row = q.avatarByUser.get(userId);
+  return row ? { updatedAt: row.updated_at, size: row.size } : null;
+}
+
 function getRoomForUser(userId) {
   const member = q.memberByUser.get(userId);
   if (!member) return null;
@@ -274,6 +296,7 @@ function getRoomForUser(userId) {
     sigPub: JSON.parse(m.sig_pub),
     joinedAt: m.joined_at,
     lastSeen: m.last_seen ?? null,
+    avatar: m.avatar_updated_at != null ? { updatedAt: m.avatar_updated_at, size: m.avatar_size } : null,
   }));
   return { id: room.id, createdAt: room.created_at, members };
 }
@@ -321,7 +344,7 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(), geolocation=(), payment=(), usb=()');
   if (SECURE_COOKIE) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
   next();
 });
@@ -702,6 +725,62 @@ api.get('/blobs/:id', requireAuth, requireRoom, (req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
+// ---------------------------------------------------------------------------
+// Encrypted profile photos (visible only to the two room members)
+// ---------------------------------------------------------------------------
+function avatarPath(userId) {
+  return path.join(AVATAR_DIR, userId);
+}
+
+function deleteAvatarForUser(userId) {
+  try { fs.unlinkSync(avatarPath(userId)); } catch { /* already gone */ }
+  q.deleteAvatar.run(userId);
+}
+
+api.put('/profile/avatar', requireAuth, requireRoom, express.raw({ type: 'application/octet-stream', limit: MAX_AVATAR_BYTES }), (req, res) => {
+  if (!rateLimit(`avatar:${req.user.id}`, 30, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many photo updates. Try again later.', code: 'RATE_LIMITED' });
+  }
+  const data = req.body;
+  if (!Buffer.isBuffer(data) || data.length < MIN_AVATAR_BYTES || data.length > MAX_AVATAR_BYTES) {
+    return res.status(400).json({ error: 'Invalid encrypted profile photo', code: 'BAD_AVATAR' });
+  }
+  const t = now();
+  const filePath = avatarPath(req.user.id);
+  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, data, { mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+  q.upsertAvatar.run(req.user.id, data.length, t);
+  const avatar = { updatedAt: t, size: data.length };
+  io.to(`room:${req.room.id}`).emit('profile:update', { userId: req.user.id, avatar });
+  res.json({ avatar });
+});
+
+api.delete('/profile/avatar', requireAuth, (req, res) => {
+  const member = q.memberByUser.get(req.user.id);
+  deleteAvatarForUser(req.user.id);
+  if (member) {
+    io.to(`room:${member.room_id}`).emit('profile:update', { userId: req.user.id, avatar: null });
+  }
+  res.status(204).end();
+});
+
+api.get('/members/:id/avatar', requireAuth, requireRoom, (req, res) => {
+  const targetId = String(req.params.id || '');
+  if (!req.room.members.some((m) => m.id === targetId)) {
+    return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
+  }
+  const row = q.avatarByUser.get(targetId);
+  if (!row) return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
+  const filePath = avatarPath(targetId);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Profile photo not found', code: 'NOT_FOUND' });
+  }
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Length', String(row.size));
+  fs.createReadStream(filePath).pipe(res);
+});
+
 api.get('/rtc-config', requireAuth, (req, res) => {
   let iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
   if (process.env.SOTTO_ICE_SERVERS) {
@@ -971,6 +1050,7 @@ function purgeDue() {
 }
 
 function purgeRoom(roomId) {
+  for (const m of q.membersByRoom.all(roomId)) deleteAvatarForUser(m.id);
   for (const row of db.prepare('SELECT id FROM messages WHERE room_id = ?').all(roomId)) {
     const timer = purgeTimers.get(row.id);
     if (timer) { clearTimeout(timer); purgeTimers.delete(row.id); }

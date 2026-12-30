@@ -321,6 +321,35 @@
   border: 1px solid var(--line);
 }
 
+.avatar-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 1px 2px 3px;
+}
+
+.avatar-upload {
+  cursor: pointer;
+}
+
+.avatar-upload:focus-within {
+  outline: 2px solid rgba(124, 245, 196, 0.55);
+  outline-offset: 2px;
+}
+
+.avatar-upload.is-busy {
+  pointer-events: none;
+  opacity: 0.65;
+}
+
+.avatar-hint {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--ink-4);
+}
+
 .ident-copy {
   flex: 1;
   min-width: 0;
@@ -492,12 +521,30 @@
   position: fixed;
   inset: 0;
   z-index: 80;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   color: var(--ink);
   background: #06070b;
   animation: fade-in 0.28s ease both;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Readability vignette over the remote video for the top bar and controls. */
+.call-overlay--active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 6, 10, 0.55) 0%,
+    rgba(4, 6, 10, 0) 18%,
+    rgba(4, 6, 10, 0) 70%,
+    rgba(4, 6, 10, 0.68) 100%
+  );
 }
 
 .call-backdrop {
@@ -569,6 +616,18 @@
   opacity: 1;
 }
 
+/* Desktop (Google Meet feel): the remote feed sits in a large rounded frame
+   over a blurred backdrop; the self-view and controls anchor to the corners. */
+.call-overlay.has-remote-video .call-remote-video.is-visible {
+  --call-frame-inset: clamp(10px, 1.5vw, 20px);
+  inset: var(--call-frame-inset);
+  width: calc(100% - 2 * var(--call-frame-inset));
+  height: calc(100% - 2 * var(--call-frame-inset));
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 30px 90px -30px rgba(0, 0, 0, 0.9);
+}
+
 .call-topbar {
   position: relative;
   z-index: 5;
@@ -581,6 +640,10 @@
 
 .brand-lockup--sm .brand-word-name {
   font-size: 22px;
+}
+
+.call-mobile-title {
+  display: none;
 }
 
 .call-top-pills {
@@ -850,8 +913,8 @@
 .call-remote-meta {
   position: absolute;
   z-index: 5;
-  top: calc(78px + env(safe-area-inset-top, 0px));
-  left: clamp(16px, 3vw, 28px);
+  left: clamp(18px, 2.6vw, 34px);
+  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -872,68 +935,21 @@
   color: var(--ink-2);
 }
 
-.call-sharing-banner {
-  position: absolute;
-  z-index: 7;
-  top: calc(78px + env(safe-area-inset-top, 0px));
-  left: 0;
-  right: 0;
-  margin-inline: auto;
-  width: fit-content;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100vw - 32px);
-  padding: 9px 14px;
-  border-radius: 999px;
-  background: rgba(14, 12, 30, 0.86);
-  border: 1px solid rgba(183, 166, 255, 0.4);
-  color: #dcd3ff;
-  font-size: 12px;
-  font-weight: 600;
-  backdrop-filter: blur(16px);
-  box-shadow: 0 16px 40px -18px rgba(0, 0, 0, 0.8);
-  animation: sharing-banner-in 0.25s var(--ease) both;
-}
-
-.call-sharing-banner span {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@keyframes sharing-banner-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-.call-sharing-banner svg {
-  flex-shrink: 0;
-  color: var(--iris);
-}
-
 .call-pip {
   position: absolute;
   z-index: 6;
-  right: clamp(14px, 2.4vw, 28px);
-  bottom: calc(106px + env(safe-area-inset-bottom, 0px));
-  width: 212px;
+  right: clamp(18px, 2.6vw, 34px);
+  bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+  width: clamp(190px, 18vw, 264px);
   aspect-ratio: 16 / 10;
   display: grid;
   place-items: center;
-  border-radius: 20px;
+  border-radius: 16px;
   overflow: hidden;
   background: #10131d;
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 28px 60px -20px rgba(0, 0, 0, 0.85);
   transition: width 0.28s var(--ease), border-color 0.2s ease;
-}
-
-.call-pip--sharing {
-  width: 320px;
-  border-color: rgba(183, 166, 255, 0.45);
-  background: #05060a;
 }
 
 .call-local-video {
@@ -950,12 +966,6 @@
 
 .call-pip.is-on .call-local-video {
   opacity: 1;
-}
-
-.call-pip.is-on .call-local-video.is-sharing {
-  opacity: 1;
-  transform: none;
-  object-fit: contain;
 }
 
 .call-pip.is-on .call-pip-avatar {
@@ -983,20 +993,24 @@
   line-height: 1.2;
 }
 
+/* Desktop controls: a floating dark pill with circular buttons and labels
+   underneath, matching the Google Meet control bar. */
 .call-controls {
   position: absolute;
   z-index: 7;
   left: 50%;
-  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: flex;
-  align-items: center;
-  gap: clamp(7px, 1.5vw, 12px);
-  padding: 9px 10px;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(10px, 1.6vw, 18px);
+  padding: 10px 18px 9px;
   border-radius: 26px;
-  background: rgba(10, 12, 19, 0.74);
+  background: rgba(10, 12, 19, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
   box-shadow: 0 26px 60px -20px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   max-width: calc(100vw - 20px);
 }
@@ -1006,18 +1020,30 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 64px;
-  height: 56px;
-  padding: 0 11px;
-  border-radius: 18px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.06);
+  gap: 6px;
+  min-width: 66px;
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  transition: transform 0.16s ease;
+}
+
+.call-ctrl-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   color: var(--ink);
   transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 
-.call-ctrl span {
+.call-ctrl-label {
   font-size: 10px;
   font-weight: 600;
   color: var(--ink-3);
@@ -1026,42 +1052,47 @@
 }
 
 .call-ctrl:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: transparent;
+  transform: none;
+}
+
+.call-ctrl:hover .call-ctrl-icon {
+  background: rgba(255, 255, 255, 0.18);
   transform: translateY(-1px);
 }
 
-.call-ctrl.is-on {
-  background: rgba(124, 245, 196, 0.14);
+.call-ctrl.is-on .call-ctrl-icon {
+  background: rgba(124, 245, 196, 0.16);
   border-color: rgba(124, 245, 196, 0.34);
   color: #b6f8e1;
 }
 
-.call-ctrl.is-on span {
+.call-ctrl.is-on .call-ctrl-label {
   color: #b6f8e1;
 }
 
-.call-ctrl.is-off {
-  background: rgba(255, 156, 114, 0.14);
+.call-ctrl.is-off .call-ctrl-icon {
+  background: rgba(255, 156, 114, 0.16);
   border-color: rgba(255, 156, 114, 0.32);
   color: var(--ember);
 }
 
-.call-ctrl.is-off span {
+.call-ctrl.is-off .call-ctrl-label {
   color: var(--ember);
 }
 
-.call-ctrl--end {
+.call-ctrl--end .call-ctrl-icon {
   background: linear-gradient(145deg, #ff7d75, #e0474d);
   border: none;
   color: #fff;
   box-shadow: 0 14px 30px -12px rgba(229, 72, 77, 0.8);
 }
 
-.call-ctrl--end span {
+.call-ctrl--end .call-ctrl-label {
   color: rgba(255, 255, 255, 0.92);
 }
 
-.call-ctrl--end:hover {
+.call-ctrl--end:hover .call-ctrl-icon {
   background: linear-gradient(145deg, #ff8d86, #e8555b);
 }
 
